@@ -1,0 +1,2 @@
+-dontwarn org.checkerframework.**
+-keepclassmembers class com.photon.edit.model.** { *** Companion; }
