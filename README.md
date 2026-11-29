@@ -43,4 +43,7 @@ gradlew.bat :app:testDebugUnitTest
 | `data` | Хранилище, миниатюры, волны, поиск битов, синтез звуков |
 | `ui` | Тема, иконки, компоненты, экраны |
 
-Шрифты в `res/font` — из Google Fonts, лицензия SIL OFL.
+## Лицензия
+
+Код распространяется по [GNU GPL 3.0](LICENSE).
+Шрифты в `res/font` — из Google Fonts, у них своя лицензия: SIL OFL.
