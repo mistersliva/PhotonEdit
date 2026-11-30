@@ -149,6 +149,9 @@ class PreviewEngine(private val ctx: Context, val text: TextRenderer) {
 
     private var audioStarted = false
 
+    /** Отрезок, который крутится по кругу (пример эффекта). */
+    var loop: LongRange? = null
+
     fun play() {
         if (playing || project.duration <= 0) return
         if (timeMs >= project.duration - 40) setTime(0)
@@ -206,6 +209,17 @@ class PreviewEngine(private val ctx: Context, val text: TextRenderer) {
                 exactTime = if (abs(diff) > 150) head else next + diff * .1
             } else if (audio.failed) exactTime += dt
             timeMs = exactTime.toLong()
+            loop?.let { l ->
+                if (timeMs >= l.last) {
+                    setTime(l.first)
+                    onTime(timeMs)
+                    lastNanos = 0
+                    restartAudio()
+                    sync(true)
+                    Choreographer.getInstance().postFrameCallback(this)
+                    return
+                }
+            }
             if (timeMs >= project.duration) {
                 setTime(project.duration)
                 onTime(timeMs)
@@ -434,17 +448,41 @@ class PreviewEngine(private val ctx: Context, val text: TextRenderer) {
             e.makeCurrent(win)
             snapshot.forEach { it.latch() }
             val p = project
-            val short = min(min(viewW, viewH), 1080)
+            val began = System.nanoTime()
+            val live = playing
+            // Тяжёлые эффекты на слабом GPU: во время игры снижаем разрешение, на паузе кадр снова полный.
+            val short = (min(min(viewW, viewH), 1080) * if (live) resScale else 1f).toInt()
             val (cw, ch) = p.canvas(max(64, short))
             val st = staticLayer
             var plan = p.plan(timeMs)
             if (!playing && st != null) plan = plan.copyLayers(plan.layers.map { if (it.layer.id == st) LayerItem(it.layer, it.localMs, it.sourceMs, AnimState(), true) else it })
             val tex = c.render(p, plan, frameSource, cw, ch) ?: return
             c.present(tex, viewW, viewH)
+            // Ждём GPU, иначе не узнать, сколько на самом деле стоит кадр.
+            if (live) android.opengl.GLES20.glFinish()
+            val ms = (System.nanoTime() - began) / 1e6f
             e.swap(win)
+            if (live) adapt(ms)
         } catch (x: Exception) {
             Log.e("Photon", "draw", x)
         }
+    }
+
+    private var resScale = 1f
+    private var cost = 0f
+    private var sinceStep = 0
+
+    private fun adapt(ms: Float) {
+        cost = if (cost == 0f) ms else cost * .85f + ms * .15f
+        if (++sinceStep < 12) return
+        val next = when {
+            cost > 20f && resScale > .5f -> resScale * .75f
+            cost < 4f && resScale < 1f -> min(1f, resScale / .75f)
+            else -> return
+        }
+        resScale = next
+        sinceStep = 0
+        cost = 0f
     }
 
     /** Мини-рендер для карточек фильтров, эффектов и переходов: тот же шейдер, что и в кадре. */
@@ -463,6 +501,25 @@ class PreviewEngine(private val ctx: Context, val text: TextRenderer) {
             if (cont.isActive) cont.resume(out)
         }
         if (!ok && cont.isActive) cont.resume(null)
+    }
+
+    /** Несколько кадров подряд — живая карточка эффекта. */
+    suspend fun thumbs(p: Project, times: List<Long>, size: Int, bitmaps: Map<String, Bitmap>): List<Bitmap> = suspendCancellableCoroutine { cont ->
+        val ok = gl.post {
+            val out = ArrayList<Bitmap>()
+            if (cont.isActive) runCatching {
+                val e = egl ?: return@runCatching
+                e.makeCurrent(null)
+                val c = thumbCompositor ?: Compositor(text).also { thumbCompositor = it }
+                val src = object : FrameSource {
+                    override fun video(itemId: String): VideoTex? = null
+                    override fun image(uri: String): Bitmap? = bitmaps[uri]
+                }
+                for (t in times) c.render(p, p.plan(t), src, size, size)?.let { out += c.read(it, size, size) }
+            }.onFailure { Log.w("Photon", "thumbs", it) }
+            if (cont.isActive) cont.resume(out)
+        }
+        if (!ok && cont.isActive) cont.resume(emptyList())
     }
 
     private var thumbCompositor: Compositor? = null

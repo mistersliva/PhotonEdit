@@ -345,10 +345,17 @@ fun Timeline(vm: EditorViewModel, modifier: Modifier = Modifier) {
                             val p0 = vm.project
                             val time0 = vm.time
                             val stops = snapStops(p0, sel, time0)
-                            val x0 = last.x
+                            // Край идёт точно за пальцем, даже если жест начался рывком.
+                            val x0 = if (mode == "trim") down.position.x else last.x
                             val snapMs = 9 * density.density / zoom
                             var lastSnap: Long? = null
                             var shrink = 0L
+                            // Палец у края экрана — лента едет сама, чем ближе к краю, тем быстрее.
+                            var scrolled = 0f
+                            var posX = last.x
+                            val zone = 56.dp.toPx()
+                            var lastTick = System.nanoTime()
+                            val stretch = vm.stretchMode && mode == "trim"
                             vm.beginGesture()
 
                             fun snap(v: Long): Long {
@@ -360,10 +367,26 @@ fun Timeline(vm: EditorViewModel, modifier: Modifier = Modifier) {
                             }
 
                             while (true) {
-                                val e = awaitPointerEvent()
-                                val c = e.changes.firstOrNull { it.id == down.id } ?: break
-                                if (!c.pressed) break
-                                val dms = ((c.position.x - x0) / zoom).toLong()
+                                val edge = if (posX > w - zone) ((posX - w + zone) / zone) else if (posX < zone) -((zone - posX) / zone) else 0f
+                                val pushing = edge != 0f && abs(posX - x0) > slop
+                                val e = if (pushing) withTimeoutOrNull(12) { awaitPointerEvent() } else awaitPointerEvent()
+                                val nowTick = System.nanoTime()
+                                val dt = min(48f, (nowTick - lastTick) / 1e6f)
+                                lastTick = nowTick
+                                if (e != null) {
+                                    val c = e.changes.firstOrNull { it.id == down.id } ?: break
+                                    if (!c.pressed) break
+                                    posX = c.position.x
+                                    c.consume()
+                                }
+                                if (pushing) {
+                                    val k = edge.coerceIn(-1.2f, 1.2f)
+                                    val next = scrolled + k * abs(k) * .7f * density.density * dt / zoom
+                                    // Дальше предела материала не едем: край упёрся, и лента стоит.
+                                    val (lo, hi) = scrollLimit(vm.project, sel, left, mode == "move", time0, shrink, (posX - w / 2) / zoom, 48 * density.density / zoom)
+                                    scrolled = if (k > 0) min(next, max(scrolled, hi)) else max(next, min(scrolled, lo))
+                                }
+                                val dms = ((posX - x0) / zoom + scrolled).toLong()
                                 if (mode == "move") when (sel.kind) {
                                     SelKind.LAYER -> p0.layers.first { it.id == sel.id }.let { l ->
                                         val a = snap(l.start + dms)
@@ -377,7 +400,18 @@ fun Timeline(vm: EditorViewModel, modifier: Modifier = Modifier) {
                                     }
                                     else -> Unit
                                 } else when (sel.kind) {
-                                    SelKind.CLIP -> {
+                                    SelKind.CLIP -> if (stretch) {
+                                        val s = p0.spanOf(sel.id)!!
+                                        val o = s.clip
+                                        if (left) {
+                                            val d = o.duration - (snap(s.start + dms) - s.start)
+                                            vm.clip(sel.id) { vm.stretched(o, d) }
+                                            vm.project.spanOf(sel.id)?.let { n -> shrink = o.duration - n.clip.duration; vm.engine.seek(n.start, true) }
+                                        } else {
+                                            vm.clip(sel.id) { vm.stretched(o, snap(s.end + dms) - s.start) }
+                                            vm.project.spanOf(sel.id)?.let { n -> vm.engine.seek(n.end - 40, true) }
+                                        }
+                                    } else {
                                         val s = p0.spanOf(sel.id)!!
                                         val o = s.clip
                                         val video = o.media.kind == MediaKind.VIDEO
@@ -390,7 +424,6 @@ fun Timeline(vm: EditorViewModel, modifier: Modifier = Modifier) {
                                             vm.clip(sel.id) { val n = it.copy(trimStart = ns, reversedFrom = o.reversedFrom); n.copy(keys = o.keys.shift(n.duration - o.duration)) }
                                             vm.project.spanOf(sel.id)?.let { n ->
                                                 shrink = o.duration - n.clip.duration
-                                                scope.launch { viewOffset.snapTo(shrink.toFloat()) }
                                                 vm.engine.seek(n.start, true)
                                             }
                                         } else {
@@ -400,7 +433,15 @@ fun Timeline(vm: EditorViewModel, modifier: Modifier = Modifier) {
                                             vm.project.spanOf(sel.id)?.let { n -> vm.engine.seek(n.end - 40, true) }
                                         }
                                     }
-                                    SelKind.LAYER -> {
+                                    SelKind.LAYER -> if (stretch && p0.layers.first { it.id == sel.id }.isVideo) {
+                                        val o = p0.layers.first { it.id == sel.id }
+                                        val src = o.duration * o.speed
+                                        val end = if (left) o.end else snap(o.end + dms)
+                                        val st = if (left) snap(o.start + dms).coerceAtLeast(0) else o.start
+                                        val sp = (src / (end - st).coerceAtLeast(MIN_DURATION)).coerceIn(.1f, 8f)
+                                        val d = max(MIN_DURATION, (src / sp).toLong())
+                                        vm.layer(sel.id) { it.copy(speed = sp, duration = d, start = if (left) max(0, o.end - d) else o.start, keys = o.keys.stretch(d.toFloat() / o.duration)) }
+                                    } else {
                                         val o = p0.layers.first { it.id == sel.id }
                                         val bound = if (o.isVideo) o.media!!.durationMs else Long.MAX_VALUE
                                         if (left) {
@@ -413,7 +454,13 @@ fun Timeline(vm: EditorViewModel, modifier: Modifier = Modifier) {
                                             vm.layer(sel.id) { it.copy(duration = nd) }
                                         }
                                     }
-                                    SelKind.AUDIO -> {
+                                    SelKind.AUDIO -> if (stretch) {
+                                        val o = p0.audio.first { it.id == sel.id }
+                                        val end = if (left) o.end else snap(o.end + dms)
+                                        val st = if (left) snap(o.start + dms).coerceAtLeast(0) else o.start
+                                        val sp = ((o.trimEnd - o.trimStart).toFloat() / (end - st).coerceAtLeast(MIN_DURATION)).coerceIn(.1f, 8f)
+                                        vm.audio(sel.id) { val n = it.copy(speed = sp); if (left) n.copy(start = max(0, o.end - n.duration)) else n }
+                                    } else {
                                         val o = p0.audio.first { it.id == sel.id }
                                         if (left) {
                                             val minStart = max(0, o.start - (o.trimStart / o.speed).toLong())
@@ -425,13 +472,19 @@ fun Timeline(vm: EditorViewModel, modifier: Modifier = Modifier) {
                                         }
                                     }
                                 }
-                                c.consume()
+                                val view = shrink - scrolled
+                                if (viewOffset.value != view) scope.launch { viewOffset.snapTo(view) }
                             }
                             snapX = null
                             vm.endGesture()
                             val back = if (sel.kind == SelKind.CLIP && left && mode == "trim") {
                                 // Плейхед остаётся на том же материале, вид плавно возвращается.
-                                val want = time0 - shrink
+                                val want = time0 - shrink + scrolled.toLong()
+                                vm.seek(want)
+                                (vm.time - want).toFloat()
+                            } else if (scrolled != 0f) {
+                                // Уехали вместе с краем — там и остаёмся, без рывка назад.
+                                val want = time0 + scrolled.toLong()
                                 vm.seek(want)
                                 (vm.time - want).toFloat()
                             } else { vm.seek(vm.time); 0f }
@@ -473,6 +526,18 @@ fun Timeline(vm: EditorViewModel, modifier: Modifier = Modifier) {
             ctx.playhead()
         }
     }
+}
+
+/** Пределы автопрокрутки, мс: край не должен отстать от пальца больше чем на slack. */
+private fun scrollLimit(p: Project, sel: Selection, left: Boolean, move: Boolean, time0: Long, shrink: Long, finger: Float, slack: Float): Pair<Float, Float> {
+    val (a, b) = when (sel.kind) {
+        SelKind.CLIP -> p.spanOf(sel.id)?.let { it.start to it.end }
+        SelKind.LAYER -> p.layers.firstOrNull { it.id == sel.id }?.let { it.start to it.end }
+        SelKind.AUDIO -> p.audio.firstOrNull { it.id == sel.id }?.let { it.start to it.end }
+    } ?: (0L to 0L)
+    if (move) return (if (a <= 0) Float.MAX_VALUE else -Float.MAX_VALUE) to Float.MAX_VALUE
+    val at = (if (left) a else b) - time0 + shrink - finger
+    return at - slack to at + slack
 }
 
 private fun snapStops(p: Project, sel: Selection, time: Long): List<Long> = buildList {
@@ -612,7 +677,7 @@ private class TlDraw(
                 }
             }
         }
-        if (selected) frame(a, top, b, top + h, Ph.light)
+        if (selected) frame(a, top, b, top + h, if (vm.stretchMode) Ph.amber else Ph.light)
         keyMarks(c.keys, s.start, a, b, top + h, selected)
     }
 
@@ -653,7 +718,7 @@ private class TlDraw(
             if (l.animIn != "none") drawRect(fg.copy(alpha = .3f), Offset(a, lr.bottom - px(3f)), Size(min(l.animInMs, l.duration) * zoom, px(3f)))
             if (l.animOut != "none") { val ww = min(l.animOutMs, l.duration) * zoom; drawRect(fg.copy(alpha = .3f), Offset(b - ww, lr.bottom - px(3f)), Size(ww, px(3f))) }
         }
-        if (selected) frame(a, lr.top, b, lr.bottom, Ph.light)
+        if (selected) frame(a, lr.top, b, lr.bottom, if (vm.stretchMode) Ph.amber else Ph.light)
         keyMarks(l.keys, l.start, a, b, lr.bottom, selected)
     }
 
@@ -686,7 +751,7 @@ private class TlDraw(
                     if (s.fadeInMs > 0 && rel < s.fadeInMs) g *= rel.toFloat() / s.fadeInMs
                     val left = s.duration - rel
                     if (s.fadeOutMs > 0 && left < s.fadeOutMs) g *= left.toFloat() / s.fadeOutMs
-                    val bh = max(px(1.5f), pk * g * maxH)
+                    val bh = max(px(1.5f), min(1f, pk * g) * maxH)
                     drawRoundRect(col.copy(alpha = .9f), Offset(xx, base - bh), Size(px(2f), bh), CornerRadius(px(1f)))
                     xx += step
                 }
@@ -699,7 +764,7 @@ private class TlDraw(
             icon(when (s.kind) { AudioKind.VOICE -> "mic"; AudioKind.SFX -> "zap"; else -> "music" }, tx + px(5f), lr.top + px(9f), px(11f), Ph.text)
             label(s.name, tx + px(15f), lr.top + px(9f), b - tx - px(20f), Ph.text)
         }
-        if (selected) frame(a, lr.top, b, lr.bottom, Ph.light)
+        if (selected) frame(a, lr.top, b, lr.bottom, if (vm.stretchMode) Ph.amber else Ph.light)
     }
 
     /**

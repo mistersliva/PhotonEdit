@@ -58,33 +58,25 @@ object Beats {
         if (std < 1e-4f) return emptyList()
         for (i in on.indices) on[i] /= std
 
-        // Темп 70–190 уд/мин, предпочтение около 120
-        var best = 50
-        var bestV = -1.0
-        for (lag in 31..86) {
-            var s = 0.0
-            for (i in lag until n) s += on[i] * on[i - lag]
-            val oct = ln(lag / 50.0) / ln(2.0)
-            val v = s / (n - lag) * exp(-.5 * (oct / .9) * (oct / .9))
-            if (v > bestV) { bestV = v; best = lag }
-        }
-
+        val lagAt = tempo(on)
         val score = FloatArray(n)
         val from = IntArray(n) { -1 }
         for (i in 0 until n) {
             var m = 0f
             var mi = -1
-            val a = max(0, i - best * 2)
-            val b = i - best / 2
+            val lag = lagAt[i]
+            val a = max(0, (i - lag * 2).toInt())
+            val b = (i - lag / 2).toInt()
             for (j in a..b) {
                 if (j < 0) break
-                val d = ln((i - j).toFloat() / best)
+                val d = ln((i - j) / lag)
                 val v = score[j] - 60f * d * d
                 if (v > m) { m = v; mi = j }
             }
             score[i] = on[i] + m
             from[i] = mi
         }
+        val best = lagAt[n - 1].toInt()
         var i = (max(0, n - best * 2) until n).maxByOrNull { score[it] } ?: return emptyList()
         val out = ArrayList<Long>()
         while (i >= 0) {
@@ -93,4 +85,68 @@ object Beats {
         }
         return out.reversed()
     }
+
+    /**
+     * Темп в каждый момент: автокорреляция в скользящем окне и самый плавный путь через неё (Витерби).
+     * Песня может разгоняться, тормозить и менять темп посередине, доли идут следом.
+     */
+    private fun tempo(on: FloatArray): FloatArray {
+        val n = on.size
+        val lo = 31   // 194 уд/мин
+        val hi = 86   // 70 уд/мин
+        val k = hi - lo + 1
+        val hop = 50
+        val half = 300
+        val w = max(1, (n + hop - 1) / hop)
+        val gram = Array(w) { t ->
+            val c = t * hop + hop / 2
+            val a = max(0, min(c - half, n - 2 * half))
+            val b = min(n, a + 2 * half)
+            val row = FloatArray(k) { q ->
+                val lag = lo + q
+                var s = 0f
+                for (i in a + lag until b) s += on[i] * on[i - lag]
+                val oct = ln(lag / 50f) / ln(2f)
+                s * exp(-.5f * (oct / .9f) * (oct / .9f)) / max(1, b - a - lag)
+            }
+            val mx = row.max()
+            if (mx > 0) for (q in 0 until k) row[q] /= mx
+            row
+        }
+        val acc = Array(w) { FloatArray(k) }
+        val back = Array(w) { IntArray(k) }
+        val lg = FloatArray(k) { ln((lo + it).toFloat()) }
+        acc[0] = gram[0].copyOf()
+        for (t in 1 until w) for (q in 0 until k) {
+            var m = Float.NEGATIVE_INFINITY
+            for (p in 0 until k) {
+                val v = acc[t - 1][p] - 3f * kotlin.math.abs(lg[q] - lg[p])
+                if (v > m) { m = v; back[t][q] = p }
+            }
+            acc[t][q] = m + gram[t][q]
+        }
+        var q = acc[w - 1].indices.maxBy { acc[w - 1][it] }
+        val path = IntArray(w)
+        for (t in w - 1 downTo 0) { path[t] = lo + q; if (t > 0) q = back[t][q] }
+        return FloatArray(n) { i ->
+            val x = ((i - hop / 2).toFloat() / hop).coerceIn(0f, (w - 1).toFloat())
+            val t = x.toInt()
+            val f = x - t
+            path[t] * (1 - f) + path[min(w - 1, t + 1)] * f
+        }
+    }
+
+    /** Темп по расстановке битов: пары «время, уд/мин», сглаженные по соседям. */
+    fun curve(beats: List<Long>): List<Pair<Long, Float>> {
+        if (beats.size < 3) return emptyList()
+        val d = beats.zipWithNext { a, b -> b - a }
+        return d.indices.map { i ->
+            val near = d.subList(max(0, i - 4), min(d.size, i + 5)).sorted()
+            // Среднее средней части окна: точнее медианы на сетке 10 мс.
+            val mid = near.subList(near.size / 4, max(near.size / 4 + 1, near.size - near.size / 4))
+            beats[i] to (60000.0 / mid.average()).toFloat()
+        }
+    }
+
+    fun bpmAt(curve: List<Pair<Long, Float>>, t: Long): Float? = (curve.lastOrNull { it.first <= t } ?: curve.firstOrNull())?.second
 }

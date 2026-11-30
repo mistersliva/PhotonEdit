@@ -13,7 +13,7 @@ class MainItem(val span: ClipSpan, val sourceMs: Long, val localMs: Long)
 class LayerItem(val layer: Layer, val localMs: Long, val sourceMs: Long, val anim: AnimState, val still: Boolean = false)
 
 /** beat — секунд с последнего бита (или с начала такта, если биты не найдены). */
-class EffectItem(val id: String, val amount: Float, val localSec: Float, val beat: Float)
+class EffectItem(val id: String, val amount: Float, val localSec: Float, val beat: Float, val key: String)
 
 class FramePlan(
     val t: Long,
@@ -59,7 +59,7 @@ fun Project.plan(t: Long): FramePlan {
             .map {
                 val sec = (tt - it.start) / 1000f * it.effectSpeed
                 val i = beatTimes.binarySearch(tt).let { n -> if (n >= 0) n else -n - 2 }
-                EffectItem(it.effectId!!, it.effectAmount, sec, if (i >= 0) (tt - beatTimes[i]) / 1000f else (sec * 1.8f % 1f) / 1.8f)
+                EffectItem(it.effectId!!, it.effectAmount, sec, if (i >= 0) (tt - beatTimes[i]) / 1000f else (sec * 1.8f % 1f) / 1.8f, it.id)
             },
     )
 }

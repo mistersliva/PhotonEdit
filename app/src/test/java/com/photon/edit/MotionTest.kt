@@ -63,4 +63,63 @@ class MotionTest {
         val steps = b.zipWithNext { x, y -> y - x }
         assertTrue(steps.drop(1).dropLast(1).all { abs(it - 500) <= 20 })
     }
+
+    private fun clicks(times: List<Double>, ms: Int) = FloatArray(ms / 10).also { e ->
+        for (t in times) for (k in 0..20) { val i = (t / 10).toInt() + k; if (i < e.size) e[i] = maxOf(e[i], 5f * exp(-k / 6f)) }
+    }
+
+    @Test fun followsTempoChange() {
+        // 25 с на 100 уд/мин, потом 25 с на 140
+        val times = ArrayList<Double>()
+        var t = 0.0
+        while (t < 25000) { times += t; t += 600.0 }
+        while (t < 50000) { times += t; t += 60000.0 / 140 }
+        val env = clicks(times, 50000)
+        val c = Beats.curve(Beats.track(env, env))
+        assertEquals(100f, Beats.bpmAt(c, 12000)!!, 3f)
+        assertEquals(140f, Beats.bpmAt(c, 38000)!!, 4f)
+    }
+
+    @Test fun followsSlowRamp() {
+        val times = ArrayList<Double>()
+        var t = 0.0
+        while (t < 60000) { times += t; t += 60000.0 / (100 + 50 * t / 60000) }
+        val env = clicks(times, 60000)
+        val c = Beats.curve(Beats.track(env, env))
+        for (s in listOf(10000L, 30000L, 50000L)) assertEquals(100 + 50 * s / 60000f, Beats.bpmAt(c, s)!!, 6f)
+    }
+
+    @Test fun stretchInterpolates() {
+        assertEquals(2f, poseAt(Transform(), 1f, listOf(Keyframe(0, sx = 3f, ease = Ease()), Keyframe(1000, sx = 1f)), 500f).tr.sx, .02f)
+    }
+
+    private val beats500 = (0..80).map { it * 500L }
+
+    @Test fun beatEditPutsTransitionCentersOnBeats() {
+        val p = Project(clips = List(5) { Clip(media = media(4000), trimEnd = 4000) } + List(2) { Clip(media = Media("i", MediaKind.IMAGE, 0, 10, 10), trimEnd = 3000) })
+        for (every in listOf(1, 2, 4)) {
+            val q = p.onBeats(beats500, every, listOf("fade"))
+            for (s in q.spans.dropLast(1)) {
+                val mid = s.end - s.outOverlap / 2
+                assertTrue("every $every стык $mid", beats500.any { abs(it - mid) <= 2 })
+                assertTrue(s.outOverlap > 0)
+            }
+            val mids = q.spans.dropLast(1).map { it.end - it.outOverlap / 2 }
+            for (d in mids.zipWithNext { a, b -> b - a }) assertEquals(every * 500f, d.toFloat(), 4f)
+        }
+    }
+
+    @Test fun beatEditKeepsShortMediaInside() {
+        val p = Project(clips = List(6) { Clip(media = media(if (it % 2 == 0) 900 else 300), trimEnd = if (it % 2 == 0) 900 else 300) })
+        val q = p.onBeats(beats500, 4, listOf("fade"))
+        assertTrue(q.clips.all { it.trimEnd <= it.media.durationMs && it.duration >= MIN_DURATION })
+    }
+
+    @Test fun beatEditFollowsChangingTempo() {
+        val b = ArrayList<Long>()
+        var t = 0L
+        while (t < 30000) { b += t; t += if (t < 8000) 600 else 400 }
+        val q = Project(clips = List(8) { Clip(media = media(9000), trimEnd = 9000) }).onBeats(b, 2, emptyList())
+        for (s in q.spans.dropLast(1)) assertTrue(b.any { abs(it - s.end) <= 2 })
+    }
 }

@@ -18,6 +18,9 @@ data class Transform(
     val rotation: Float = 0f,
     val flipH: Boolean = false,
     val flipV: Boolean = false,
+    /** Растяг: отдельный множитель по ширине и высоте. */
+    val sx: Float = 1f,
+    val sy: Float = 1f,
 )
 
 @Serializable
@@ -81,6 +84,8 @@ data class Clip(
     val opacity: Float = 1f,
     val keys: List<Keyframe> = emptyList(),
     val motionBlur: Float = 0f,
+    /** Размытие по движению внутри самого видео. */
+    val flowBlur: Float = 0f,
     /** Кривая скорости (velocity). Пусто — постоянная speed. */
     val curve: List<SpeedPoint> = emptyList(),
     val mask: MaskSpec = MaskSpec(),
@@ -274,4 +279,36 @@ fun formatTime(ms: Long, tenths: Boolean = false): String {
     val m = t / 60000
     val s = t / 1000 % 60
     return if (tenths) "%d:%02d.%d".format(m, s, t / 100 % 10) else "%d:%02d".format(m, s)
+}
+
+/**
+ * Все стыки на биты: каждый клип длится every долей, середина перехода попадает ровно в бит.
+ * trans — какие переходы ставить по очереди (пусто — обычные склейки).
+ */
+fun Project.onBeats(beats: List<Long>, every: Int, trans: List<String>): Project {
+    if (beats.size < 2 || clips.size < 2) return this
+    val step = beats.zipWithNext { a, b -> b - a }.sorted().let { it[it.size / 2] }
+    val ov = if (trans.isEmpty()) 0L else (step * .4f).toLong().coerceIn(100, 500)
+    var start = 0L
+    var inOv = 0L
+    val out = ArrayList<Clip>(clips.size)
+    clips.forEachIndexed { i, c ->
+        val next = clips.getOrNull(i + 1) ?: run { out += c.copy(transition = Transition()); return@forEachIndexed }
+        // Короткий сосед сжал бы нахлёст и сдвинул середину с бита; чётный — чтобы она была целой.
+        val o = min(ov, next.duration / 2) / 2 * 2
+        val ratio = (c.trimEnd - c.trimStart).toDouble() / c.duration
+        val room = if (c.media.kind == MediaKind.IMAGE) 60_000L else ((c.media.durationMs - c.trimStart) / ratio).toLong()
+        val seen = start + inOv / 2   // с этого момента клип главный
+        val after = beats.filter { it >= seen + max(MIN_DURATION, step * 65 / 100) }
+        val want = after.getOrNull(every - 1)
+        val half = if (o >= 40) o / 2 else 0L
+        val beat = after.lastOrNull { (want == null || it <= want) && it - start + half <= room }
+        val d = if (beat != null) beat + half - start else c.duration
+        val n = if (beat != null) c.copy(trimEnd = c.trimStart + (d * ratio).roundToLong()) else c
+        val use = if (beat != null && o >= 40) o else 0L
+        out += n.copy(transition = if (use > 0) Transition(trans[i % trans.size], use) else Transition())
+        start += n.duration - use
+        inOv = use
+    }
+    return copy(clips = out)
 }

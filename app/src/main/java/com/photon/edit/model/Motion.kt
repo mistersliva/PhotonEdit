@@ -57,13 +57,15 @@ data class Keyframe(
     val rotation: Float = 0f,
     val opacity: Float = 1f,
     val ease: Ease = Ease(.42f, 0f, .58f, 1f),
+    val sx: Float = 1f,
+    val sy: Float = 1f,
 )
 
 data class Pose(val tr: Transform, val opacity: Float)
 
 fun poseAt(base: Transform, opacity: Float, keys: List<Keyframe>, t: Float): Pose {
     if (keys.isEmpty()) return Pose(base, opacity)
-    fun of(k: Keyframe) = Pose(base.copy(x = k.x, y = k.y, scale = k.scale, rotation = k.rotation), k.opacity)
+    fun of(k: Keyframe) = Pose(base.copy(x = k.x, y = k.y, scale = k.scale, rotation = k.rotation, sx = k.sx, sy = k.sy), k.opacity)
     if (t <= keys.first().t) return of(keys.first())
     if (t >= keys.last().t) return of(keys.last())
     val i = keys.indexOfLast { it.t <= t }
@@ -72,7 +74,7 @@ fun poseAt(base: Transform, opacity: Float, keys: List<Keyframe>, t: Float): Pos
     val p = a.ease.at((t - a.t) / max(1f, (b.t - a.t).toFloat()))
     fun l(u: Float, v: Float) = u + (v - u) * p
     return Pose(
-        base.copy(x = l(a.x, b.x), y = l(a.y, b.y), scale = max(.001f, l(a.scale, b.scale)), rotation = l(a.rotation, b.rotation)),
+        base.copy(x = l(a.x, b.x), y = l(a.y, b.y), scale = max(.001f, l(a.scale, b.scale)), rotation = l(a.rotation, b.rotation), sx = max(.01f, l(a.sx, b.sx)), sy = max(.01f, l(a.sy, b.sy))),
         l(a.opacity, b.opacity).coerceIn(0f, 1f),
     )
 }
@@ -216,6 +218,28 @@ val motionPresets = listOf(
     },
     MotionPreset("Вихрь", "rotate") { b, d, _ ->
         listOf(b.copy(t = 0, rotation = b.rotation - 200f, scale = b.scale * 2.6f, ease = punch), b.copy(t = minOf(d, 750)))
+    },
+    MotionPreset("Растяг", "stretch") { b, d, _ ->
+        listOf(b.copy(t = 0, sx = b.sx * 2.6f, sy = b.sy * .72f, ease = over), b.copy(t = minOf(d, 560)))
+    },
+    MotionPreset("Растяг вверх", "stretchv") { b, d, _ ->
+        listOf(b.copy(t = 0, sx = b.sx * .72f, sy = b.sy * 2.4f, ease = over), b.copy(t = minOf(d, 560)))
+    },
+    MotionPreset("Бит-растяг", "stretch") { b, d, beats ->
+        val marks = beats.filter { it in 0 until d }.ifEmpty { (0 until d step 500).toList() }
+        marks.flatMapIndexed { i, t ->
+            val wide = i % 2 == 0
+            val hit = b.copy(t = t, sx = b.sx * if (wide) 1.4f else .9f, sy = b.sy * if (wide) .9f else 1.4f, ease = punch)
+            val back = minOf(t + 340, marks.getOrElse(i + 1) { d } - 30)
+            if (back <= t + 30) listOf(hit) else listOf(hit, b.copy(t = back, ease = Ease(hold = true)))
+        }
+    },
+    MotionPreset("Желе", "anim") { b, d, _ ->
+        val n = (minOf(d, 1000) / 125).toInt().coerceAtLeast(1)
+        (0..n).map { i ->
+            val k = (1f - i.toFloat() / n) * .3f * if (i % 2 == 0) 1f else -1f
+            b.copy(t = i * 125L, sx = b.sx * (1 + k), sy = b.sy * (1 - k * .8f), ease = smooth)
+        }
     },
     MotionPreset("Наезд", "expand") { b, d, _ -> listOf(b.copy(t = 0, ease = smooth), b.copy(t = d, scale = b.scale * 1.22f)) },
     MotionPreset("Отъезд", "fit") { b, d, _ -> listOf(b.copy(t = 0, scale = b.scale * 1.22f, ease = smooth), b.copy(t = d)) },

@@ -66,23 +66,34 @@ object Transitions {
         Named("wipe", "Шторка"), Named("circle", "Круг"), Named("blur", "Размытие"), Named("spin", "Вращение"),
         Named("glitch", "Глитч"), Named("prism", "Призма"), Named("blinds", "Жалюзи"), Named("pixel", "Пиксели"),
         Named("whip", "Хлыст"), Named("whipU", "Хлыст вверх"), Named("punch", "Удар"), Named("shake", "Тряска"), Named("warp", "Воронка"),
+        Named("stretch", "Растяг"), Named("stretchU", "Растяг вверх"), Named("streak", "Полосы"), Named("fog", "Туман"), Named("focus", "Фокус"), Named("fall", "Провал"),
+        Named("box", "Окно"), Named("shutter", "Створки"), Named("fan", "Веер"), Named("clock", "Часы"), Named("hex", "Соты"), Named("tear", "Разрыв"), Named("ripple", "Рябь"), Named("blocks", "Блоки"),
     )
 }
 
 object Effects {
     val groups = listOf(
-        "Эдиты" to listOf("bump", "bshake", "flash", "glow", "cam", "pulse", "shake", "rgb", "glitch", "prism"),
-        "Размытие" to listOf("radial", "spinblur", "dirblur", "soft", "blur"),
+        "Бит" to listOf("bump", "bshake", "bstreak", "bstretch", "bfog", "bdim", "bspin", "brgb", "bripple", "binv", "flash", "pulse"),
+        "Движение" to listOf("mblur", "echo", "cam", "shake", "mtile", "droste"),
+        "Растяг" to listOf("pstretch", "pstretchv", "pull", "jelly", "streak"),
+        "Свет" to listOf("halo", "glow", "flare", "snow", "leak", "soft", "strobe"),
+        "Глитч" to listOf("glitch", "blocks", "rgb", "prism", "vhs", "crt"),
+        "Рисунок" to listOf("manga", "ink", "edge", "halftone", "poster", "invert", "duo", "hue"),
+        "Размытие" to listOf("radial", "spinblur", "dirblur", "blur"),
         "Искажение" to listOf("fisheye", "swirl", "wave", "mirror", "kaleido", "tile", "pixel"),
-        "Плёнка" to listOf("vhs", "film", "crt", "leak", "bars", "vig"),
-        "Цвет" to listOf("edge", "invert", "duo", "poster", "halftone", "strobe"),
+        "Плёнка" to listOf("film", "bars", "vig"),
     )
     /** Эти эффекты сами попадают в биты музыки. */
-    val onBeat = setOf("bump", "bshake", "flash", "pulse")
+    val onBeat = groups[0].second.toSet()
     val all = listOf(
         Named("bump", "Бит-удар"), Named("bshake", "Бит-тряска"), Named("flash", "Бит-вспышка"), Named("glow", "Сияние"), Named("cam", "Камера"),
-        Named("radial", "Радиальное"), Named("spinblur", "Вихрь"), Named("dirblur", "Направленное"), Named("fisheye", "Рыбий глаз"), Named("swirl", "Закрутка"),
-        Named("wave", "Волны"), Named("tile", "Плитка"), Named("bars", "Киношные полосы"), Named("vig", "Виньетка"), Named("edge", "Неон-контур"),
+        Named("bstreak", "Бит-полосы"), Named("bstretch", "Бит-растяг"), Named("bfog", "Бит-туман"), Named("bdim", "Бит-угасание"), Named("bspin", "Бит-вихрь"),
+        Named("brgb", "Бит-RGB"), Named("bripple", "Бит-волна"), Named("binv", "Бит-негатив"),
+        Named("mblur", "Motion blur"), Named("echo", "Шлейф"), Named("mtile", "Живая плитка"), Named("droste", "Окно в окне"),
+        Named("pstretch", "Растяг вбок"), Named("pstretchv", "Растяг вверх"), Named("pull", "Тянучка"), Named("jelly", "Желе"), Named("streak", "Полосы"),
+        Named("halo", "Белый контур"), Named("flare", "Блик"), Named("snow", "Частицы"), Named("blocks", "Блоки"), Named("manga", "Манга"), Named("ink", "Чернила"), Named("hue", "Радуга"),
+        Named("radial", "Радиальное"), Named("spinblur", "Вихрь"), Named("dirblur", "Вбок"), Named("fisheye", "Рыбий глаз"), Named("swirl", "Закрутка"),
+        Named("wave", "Волны"), Named("tile", "Плитка"), Named("bars", "Полосы кино"), Named("vig", "Виньетка"), Named("edge", "Неон-контур"),
         Named("invert", "Негатив"), Named("poster", "Постер"), Named("halftone", "Полутон"),
         Named("prism", "Призма"), Named("glitch", "Глитч"), Named("vhs", "VHS"), Named("rgb", "RGB-сдвиг"),
         Named("shake", "Тряска"), Named("pulse", "Пульс"), Named("leak", "Засветка"), Named("film", "Старая плёнка"),
@@ -144,12 +155,3 @@ val paletteColors = listOf(
 )
 
 val shapeIds = listOf("circle", "ring", "square", "round", "frame", "triangle", "star", "burst", "hex", "diamond", "spark", "line")
-
-val emojiGroups: List<Pair<String, List<String>>> = listOf(
-    "Эмоции" to "😀 😂 🥹 😍 😎 🤩 🥳 😇 🤔 😴 😱 🤯 😡 😭 🙃 😏 🫠 🤗 🤭 🫡 🥶 🤠 👻 💀".split(" "),
-    "Жесты" to "👍 👎 👏 🙌 🤝 ✌️ 🤞 🤘 👌 👉 👇 👈 👆 💪 🙏 👀 🫶 🤙 ✋ 👋".split(" "),
-    "Сердца" to "❤️ 🧡 💛 💚 💙 💜 🖤 🤍 💔 💖 💘 💯 💋 💥 💫 ✨ 🔥 ⭐ 🌟 ⚡".split(" "),
-    "Природа" to "☀️ 🌙 🌈 ☁️ ❄️ 🌊 🌸 🌹 🌻 🍀 🌴 🌵 🍂 🐶 🐱 🦊 🐻 🐼 🦋 🐝 🦄 🐳".split(" "),
-    "Вещи" to "🎬 🎥 📷 🎧 🎵 🎤 🎮 🏆 🎁 🎈 🎉 🎂 ☕ 🍕 🍔 🍓 🚗 ✈️ 🚀 🏝️ 🏠 💰 📍 ⏰ 💡 📌".split(" "),
-    "Знаки" to "➡️ ⬅️ ⬆️ ⬇️ ↗️ ✅ ❌ ❓ ❗ ⚠️ 🔴 🟢 🔵 🟡 ⭕ 🔔 🔊 🆕 🆓 🔝".split(" "),
-)

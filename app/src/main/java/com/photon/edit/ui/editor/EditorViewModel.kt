@@ -31,7 +31,7 @@ data class Selection(val kind: SelKind, val id: String)
 
 enum class Panel {
     NONE, AUDIO, STICKERS, EFFECTS, FILTERS, ADJUST, RATIO, BACKGROUND, SPEED, VOLUME, TRANSFORM, TRANSITION,
-    TEXT_STYLE, ANIMATION, OPACITY, EFFECT_AMOUNT, FADE, VOICE, MOTION, MASK, CHROMA, BEATS,
+    TEXT_STYLE, ANIMATION, OPACITY, EFFECT_AMOUNT, FADE, VOICE, MOTION, MASK, CHROMA, BEATS, MOTION_BLUR, BEAT_EDIT,
 }
 
 class EditorViewModel(app: Application) : AndroidViewModel(app) {
@@ -97,6 +97,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun apply(p: Project) {
+        if (trial != null) endTrial()
         project = p.copy(updatedAt = System.currentTimeMillis())
         engine.setProject(project)
         if (time > project.duration) seek(project.duration)
@@ -161,6 +162,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun select(s: Selection?) {
         if (selection == s) return
+        endTrial()
+        stretchMode = false
         selection = s
         if (panel != Panel.NONE) panel = Panel.NONE
     }
@@ -223,8 +226,6 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         if (editNow) { panel = Panel.TEXT_STYLE; editingText = l.id }
     }
 
-    fun addSticker(e: String) = addLayer(Layer(kind = LayerKind.STICKER, start = freeStart(), duration = 3000, emoji = e, animIn = "pop"))
-
     fun addEffect(id: String) {
         val cur = selLayer
         if (cur != null && cur.kind == LayerKind.EFFECT) layer(cur.id) { it.copy(effectId = id) }
@@ -234,6 +235,96 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             edit { it.copy(layers = it.layers + fit) }
             selection = Selection(SelKind.LAYER, fit.id)
         }
+    }
+
+    // ---------- Пример эффекта ----------
+
+    /** Эффект, который сейчас показывается на видео, но ещё не добавлен. */
+    var trial by mutableStateOf<String?>(null)
+        private set
+    private var trialFrom = 0L
+    private var trialBack = 0L
+
+    fun tryEffect(id: String, amount: Float = .6f) {
+        if (project.duration <= 0) return
+        if (trial == null) { trialBack = time; trialFrom = min(time, max(0, project.duration - 2600)) }
+        val cur = selLayer?.takeIf { it.kind == LayerKind.EFFECT }
+        trial = id
+        val to = min(project.duration, trialFrom + 2600)
+        val l = Layer(id = "trial", kind = LayerKind.EFFECT, start = trialFrom, duration = to - trialFrom, effectId = id, effectAmount = amount, effectSpeed = cur?.effectSpeed ?: 1f)
+        engine.setProject(project.copy(layers = project.layers.filter { it.id != cur?.id } + l))
+        engine.loop = trialFrom..to
+        if (!playing) { engine.seek(trialFrom); engine.play() }
+    }
+
+    fun endTrial() {
+        if (trial == null) return
+        trial = null
+        engine.loop = null
+        engine.pause()
+        engine.setProject(project)
+        seek(trialBack)
+    }
+
+    fun acceptTrial(amount: Float) {
+        val id = trial ?: return
+        val from = trialBack
+        endTrial()
+        seek(from)
+        beginGesture()
+        addEffect(id)
+        selLayer?.let { l -> layer(l.id) { it.copy(effectAmount = amount) } }
+        endGesture()
+    }
+
+    /** Проиграть кусочек вокруг луча, чтобы увидеть размытие в движении. */
+    fun peek() {
+        val s = selClip?.let { project.spanOf(it.id) } ?: project.spanAt(time) ?: return
+        val from = time.coerceIn(s.start, max(s.start, s.end - 1500))
+        seek(from)
+        engine.play()
+    }
+
+    fun setFlowBlur(v: Float) { selClip?.let { c -> clip(c.id) { it.copy(flowBlur = v) } } }
+
+    fun blurToAll() {
+        val c = selClip ?: return
+        edit { p -> p.copy(clips = p.clips.map { it.copy(flowBlur = c.flowBlur, motionBlur = c.motionBlur) }) }
+        message = "Применено ко всем клипам"
+    }
+
+    // ---------- Растяг времени ----------
+
+    /** Ручки выбранного элемента меняют скорость вместо обрезки. */
+    var pinOpen by mutableStateOf(false)
+    var stretchMode by mutableStateOf(false)
+
+    /** Длина d мс при том же куске исходника: меняется только скорость. */
+    fun stretched(c: Clip, d: Long): Clip {
+        val src = (c.trimEnd - c.trimStart).toFloat()
+        val n = if (c.media.kind == MediaKind.IMAGE) c.copy(trimEnd = c.trimStart + d.coerceIn(MIN_DURATION, 60_000))
+        else if (c.curve.size > 1) {
+            // Кривая сохраняет форму; крайние значения упрутся в 0.1–10×.
+            val k = c.duration.toFloat() / d.coerceAtLeast(MIN_DURATION)
+            c.copy(curve = c.curve.map { it.copy(v = (it.v * k).coerceIn(.1f, 10f)) })
+        } else c.copy(speed = (src / d.coerceAtLeast(MIN_DURATION)).coerceIn(.1f, 8f))
+        return n.copy(keys = c.keys.stretch(n.duration.toFloat() / c.duration))
+    }
+
+    fun addAudioFromVideo(uri: Uri) = viewModelScope.launch {
+        val m = MediaTools.probe(getApplication(), uri)
+        if (m == null) { message = "Файл не открылся"; return@launch }
+        if (!m.hasAudio) { message = "В этом видео нет звука"; return@launch }
+        addAudio(uri, AudioKind.EXTRACTED, "Звук: " + MediaTools.displayName(getApplication(), uri))
+    }
+
+    /** Картинка из Pinterest: сохраняем в проект и кладём наложением. */
+    fun addWebImage(url: String) = viewModelScope.launch {
+        busy = "Скачиваю картинку"
+        val r = withContext(Dispatchers.IO) { runCatching { com.photon.edit.data.WebImage.download(url, ph.store.newAssetFile("img")) } }
+        busy = null
+        val f = r.getOrElse { android.util.Log.w("Photon", "web image", it); message = "Картинка не скачалась. Проверьте интернет."; null } ?: return@launch
+        addOverlayMedia(Uri.fromFile(f))
     }
 
     fun addAudio(uri: Uri, kind: AudioKind, name: String? = null, at: Long = time) = viewModelScope.launch {
@@ -374,7 +465,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val t = localTime()
         val p = selClip?.let { poseAt(it.transform, it.opacity, it.keys, t.toFloat()) }
             ?: selLayer?.let { poseAt(it.transform, it.opacity, it.keys, t.toFloat()) } ?: return null
-        return Keyframe(t, p.tr.x, p.tr.y, p.tr.scale, p.tr.rotation, p.opacity)
+        return Keyframe(t, p.tr.x, p.tr.y, p.tr.scale, p.tr.rotation, p.opacity, sx = p.tr.sx, sy = p.tr.sy)
     }
 
     fun keyHere(): Keyframe? { val t = localTime(); return selKeys?.firstOrNull { kotlin.math.abs(it.t - t) <= KEY_EPS } }
@@ -382,7 +473,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     /** Есть ключи — правка пишется в ключ под лучом, нет — меняет весь элемент. */
     fun setPose(f: (Keyframe) -> Keyframe) {
         val k = f(poseKey() ?: return)
-        fun tr(t: Transform) = t.copy(x = k.x, y = k.y, scale = k.scale, rotation = k.rotation)
+        fun tr(t: Transform) = t.copy(x = k.x, y = k.y, scale = k.scale, rotation = k.rotation, sx = k.sx, sy = k.sy)
         selClip?.let { c -> clip(c.id) { if (it.keys.isEmpty()) it.copy(transform = tr(it.transform), opacity = k.opacity) else it.copy(keys = it.keys.upsert(k)) } }
         selLayer?.let { l -> layer(l.id) { if (it.keys.isEmpty()) it.copy(transform = tr(it.transform), opacity = k.opacity) else it.copy(keys = it.keys.upsert(k)) } }
     }
@@ -404,7 +495,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     /** Убрать все ключи, оставив элемент там, где он сейчас. */
     fun clearKeys() {
         val k = poseKey() ?: return
-        fun tr(t: Transform) = t.copy(x = k.x, y = k.y, scale = k.scale, rotation = k.rotation)
+        fun tr(t: Transform) = t.copy(x = k.x, y = k.y, scale = k.scale, rotation = k.rotation, sx = k.sx, sy = k.sy)
         selClip?.let { c -> clip(c.id) { it.copy(keys = emptyList(), transform = tr(it.transform), opacity = k.opacity) } }
         selLayer?.let { l -> layer(l.id) { it.copy(keys = emptyList(), transform = tr(it.transform), opacity = k.opacity) } }
     }
@@ -437,8 +528,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val d: Long
         val c = selClip
         val l = selLayer
-        if (c != null) { base = Keyframe(0, c.transform.x, c.transform.y, c.transform.scale, c.transform.rotation, c.opacity); d = c.duration }
-        else if (l != null) { base = Keyframe(0, l.transform.x, l.transform.y, l.transform.scale, l.transform.rotation, l.opacity); d = l.duration }
+        if (c != null) { base = Keyframe(0, c.transform.x, c.transform.y, c.transform.scale, c.transform.rotation, c.opacity, sx = c.transform.sx, sy = c.transform.sy); d = c.duration }
+        else if (l != null) { base = Keyframe(0, l.transform.x, l.transform.y, l.transform.scale, l.transform.rotation, l.opacity, sx = l.transform.sx, sy = l.transform.sy); d = l.duration }
         else return
         val keys = m.make(base, d, project.beatTimes.map { it - start }).filter { it.t in 0..d }.distinctBy { it.t }.sortedBy { it.t }
         setKeys(keys)
@@ -518,14 +609,16 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- Биты ----------
 
-    fun detectBeats() {
-        val a = selAudio ?: return
+    fun detectBeats() { selAudio?.let { findBeats(it) {} } }
+
+    private fun findBeats(a: AudioItem, done: () -> Unit) {
         busy = "Слушаю ритм"
         viewModelScope.launch {
             val b = withContext(Dispatchers.IO) { runCatching { com.photon.edit.data.Beats.detect(getApplication(), a.uri, a.sourceMs) }.getOrDefault(emptyList()) }
             busy = null
             if (b.isEmpty()) { message = "Чёткого ритма не нашлось. Поставьте метки вручную."; return@launch }
             audio(a.id) { it.copy(beats = b) }
+            done()
         }
     }
 
@@ -586,6 +679,27 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             })
         }
         message = "Разрезано по битам"
+    }
+
+    /** Одна кнопка: все стыки на биты и переход на каждом. */
+    fun beatEdit(every: Int, trans: List<String>) {
+        val beats = project.beatTimes
+        if (beats.size < 2) { message = "Сначала найдите биты"; return }
+        if (project.clips.size < 2) { message = "Нужно хотя бы два клипа"; return }
+        val next = project.onBeats(beats, every, trans)
+        edit { next }
+        val miss = next.spans.dropLast(1).count { s -> beats.none { kotlin.math.abs(it - (s.end - s.outOverlap / 2)) <= 12 } }
+        message = if (miss == 0) "Готово: все стыки на битах" else "Готово. Стыков мимо бита: $miss (клип слишком короткий или музыка кончилась)"
+        seek(0)
+        engine.play()
+    }
+
+    /** Биты могут быть не найдены — тогда сначала слушаем самую длинную музыку. */
+    fun beatsThen(done: () -> Unit) {
+        if (project.beatTimes.size >= 2) { done(); return }
+        val a = project.audio.filter { it.kind == AudioKind.MUSIC || it.kind == AudioKind.EXTRACTED }.maxByOrNull { it.duration }
+        if (a == null) { message = "Сначала добавьте музыку"; return }
+        findBeats(a, done)
     }
 
     fun addShape(id: String) = addLayer(Layer(kind = LayerKind.STICKER, start = freeStart(), duration = 3000, shape = id))

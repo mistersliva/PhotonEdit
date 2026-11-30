@@ -106,13 +106,13 @@ private fun Canvas2(vm: EditorViewModel, modifier: Modifier, fitW: androidx.comp
     fun boxOf(l: Layer, cw: Float, ch: Float, o: Offset): Box2 {
         val (bw, bh) = l.baseSize(cw / ch, vm.engine.text::measure)
         val t = l.poseAtLocal((vm.time - l.start).toFloat(), !vm.playing).tr
-        return Box2(o + Offset((.5f + t.x) * cw, (.5f + t.y) * ch), bw * t.scale * cw, bh * t.scale * ch, t.rotation)
+        return Box2(o + Offset((.5f + t.x) * cw, (.5f + t.y) * ch), bw * t.scale * t.sx * cw, bh * t.scale * t.sy * ch, t.rotation)
     }
 
     fun boxOf(c: Clip, cw: Float, ch: Float, o: Offset): Box2 {
         val (bw, bh) = clipBaseSize(c.media.aspect, cw / ch, c.fill)
         val t = c.poseAtLocal((vm.time - (vm.project.spanOf(c.id)?.start ?: 0L)).toFloat()).tr
-        return Box2(o + Offset((.5f + t.x) * cw, (.5f + t.y) * ch), bw * t.scale * cw, bh * t.scale * ch, t.rotation)
+        return Box2(o + Offset((.5f + t.x) * cw, (.5f + t.y) * ch), bw * t.scale * t.sx * cw, bh * t.scale * t.sy * ch, t.rotation)
     }
 
     val curW by rememberUpdatedState(fitW)

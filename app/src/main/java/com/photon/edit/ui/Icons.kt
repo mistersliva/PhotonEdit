@@ -105,6 +105,11 @@ object Ico {
         "motion" to "M4 18C9 18 8 6 14 6M14 6l6 3.500-6 3.500V6zM4 18h.01",
         "shapes" to "M8 3l5 8H3l5-8zM17.500 21a3.500 3.500 0 1 0 0-7 3.500 3.500 0 0 0 0 7zM4 14h7v7H4z",
         "alert" to "M12 9v4M12 17h.01M10.300 4L2.500 18a2 2 0 0 0 1.700 3h15.600a2 2 0 0 0 1.700-3L13.700 4a2 2 0 0 0-3.400 0z",
+        "stretch" to "M8 8l-4 4 4 4M16 8l4 4-4 4M4 12h16M12 4v4M12 16v4",
+        "stretchv" to "M8 8l4-4 4 4M8 16l4 4 4-4M12 4v16M4 12h4M16 12h4",
+        "mblur" to "M14.500 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10zM2 8.500h5M4 12h3M2 15.500h5",
+        "search" to "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4",
+        "pin" to "M12 15v6M8 3h8l-1 6 3 4v2H6v-2l3-4-1-6z",
         "link" to "M8 12h8M9 7H7a5 5 0 0 0 0 10h2M15 7h2a5 5 0 0 1 0 10h-2",
     )
     private val filled = setOf("play", "diamondfill")

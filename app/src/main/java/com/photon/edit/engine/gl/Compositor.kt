@@ -19,7 +19,7 @@ interface FrameSource {
 }
 
 /** Собирает кадр: фон → клипы → переход → эффекты → слои. Живёт в одном GL-потоке. */
-class Compositor(private val text: TextRenderer) {
+class Compositor(private val text: TextRenderer, private val fine: Boolean = false) {
     private val pos = floats(-.5f, -.5f, .5f, -.5f, -.5f, .5f, .5f, .5f)
     private val tex = floats(0f, 1f, 1f, 1f, 0f, 0f, 1f, 0f)
     private val fullPos = floats(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f)
@@ -44,6 +44,11 @@ class Compositor(private val text: TextRenderer) {
     private val uploaded = HashMap<String, Bitmap>()
     private var w = 0
     private var h = 0
+    private val hists = HashMap<String, History>()
+    private val usedHist = HashSet<String>()
+    private val flow = FlowBlur()
+
+    private fun hist(key: String): History { usedHist += key; return hists.getOrPut(key) { History() } }
 
     private fun fbo(name: String, fw: Int = w, fh: Int = h): Fbo {
         fbos[name]?.let { if (it.w == fw && it.h == fh) return it; it.release() }
@@ -56,11 +61,14 @@ class Compositor(private val text: TextRenderer) {
         glDisable(GL_DEPTH_TEST)
         if (!mainReady(plan.a, src) || !mainReady(plan.b, src)) return null
 
+        usedHist.clear()
         var scene = fbo("A")
         drawMain(scene, project, plan.a, src, plan.t)
+        plan.a?.span?.clip?.let { if (it.flowBlur > .01f) scene = flow.apply(scene, hist(it.id), it.flowBlur, plan.t, "FA") }
         if (plan.b != null) {
-            val b = fbo("B")
+            var b = fbo("B")
             drawMain(b, project, plan.b, src, plan.t)
+            plan.b.span.clip.let { if (it.flowBlur > .01f) b = flow.apply(b, hist(it.id), it.flowBlur, plan.t, "FB") }
             val out = fbo("T")
             out.bind()
             glDisable(GL_BLEND)
@@ -73,17 +81,32 @@ class Compositor(private val text: TextRenderer) {
             scene = out
         }
         for ((i, e) in plan.effects.withIndex()) {
+            if (e.id == "mblur") { scene = flow.apply(scene, hist(e.key), e.amount * 1.4f, plan.t, "E" + i % 2); continue }
             val out = fbo("E" + i % 2)
+            val trail = if (e.id == "echo") hist(e.key).also { it.trail(w, h) } else null
             out.bind()
             glDisable(GL_BLEND)
             val p = programs.getOrPut("e:" + e.id) { Program(Shaders.VERT, Shaders.effect(e.id)) }
             p.use()
             p.tex("uTex", 0, GL_TEXTURE_2D, scene.tex)
             p.f("uRes", w.toFloat(), h.toFloat()); p.f("uTime", e.localSec); p.f("uP", e.amount); p.f("uBeat", e.beat)
+            if (trail != null) {
+                val old = trail.trail(w, h)
+                // Перемотка или пауза — шлейф начинается заново.
+                val dt = plan.t - trail.trailT
+                val keep = if (trail.trailT < 0 || dt < 0 || dt > 250) 0f else Math.pow((.55 + .42 * e.amount), dt / 33.0).toFloat()
+                p.tex("uTex2", 1, GL_TEXTURE_2D, old.tex); p.f("uP", keep)
+            }
             fullscreen(p)
+            if (trail != null && plan.t != trail.trailT) {
+                trail.trail(w, h).bind()
+                copy.use(); copy.tex("uTex", 0, GL_TEXTURE_2D, out.tex); fullscreen(copy)
+                trail.trailT = plan.t
+            }
             scene = out
         }
         for (l in plan.layers) scene = drawLayer(scene, l, src, plan.t)
+        hists.keys.filter { it !in usedHist }.forEach { hists.remove(it)?.release() }
         glBindFramebuffer(GL_FRAMEBUFFER, 0)
         return scene.tex
     }
@@ -138,7 +161,7 @@ class Compositor(private val text: TextRenderer) {
         val (bw, bh) = clipBaseSize(aspect, canvasA, c.fill)
         val local = m.localMs.toFloat()
         val tr = c.poseAtLocal(local).tr
-        val covers = c.keys.isEmpty() && c.mask.kind == MaskKind.NONE && c.chroma == null && c.opacity >= 1f && tr.rotation == 0f && bw * tr.scale >= .999f && bh * tr.scale >= .999f && tr.x == 0f && tr.y == 0f
+        val covers = c.keys.isEmpty() && c.mask.kind == MaskKind.NONE && c.chroma == null && c.opacity >= 1f && tr.rotation == 0f && bw * tr.scale * tr.sx >= .999f && bh * tr.scale * tr.sy >= .999f && tr.x == 0f && tr.y == 0f
         if (bg.kind == BgKind.BLUR && !covers) {
             val sw = max(8, w / 8); val sh = max(8, h / 8)
             val s1 = fbo("S1", sw, sh); val s2 = fbo("S2", sw, sh)
@@ -176,7 +199,7 @@ class Compositor(private val text: TextRenderer) {
         val a = pose(-half); val b = pose(half)
         val blurred = mb > .01f && moving && (
             kotlin.math.abs(a.tr.x - b.tr.x) * w + kotlin.math.abs(a.tr.y - b.tr.y) * h +
-                kotlin.math.abs(a.tr.scale - b.tr.scale) * w * .5f + kotlin.math.abs(a.tr.rotation - b.tr.rotation) * w * .006f > 1.5f)
+                kotlin.math.abs(a.tr.scale - b.tr.scale) * w * .5f + kotlin.math.abs(a.tr.sx - b.tr.sx) * w * .5f + kotlin.math.abs(a.tr.sy - b.tr.sy) * h * .5f + kotlin.math.abs(a.tr.rotation - b.tr.rotation) * w * .006f > 1.5f)
         if (!blurred && blend == "normal") {
             scene.bind()
             draw(pose(0f))
@@ -262,7 +285,7 @@ class Compositor(private val text: TextRenderer) {
         val adjust = look.adjust
         val p = if (vt != null) layerOes else layer2d
         p.use()
-        val pw = baseW * tr.scale * cw; val ph = baseH * tr.scale * ch
+        val pw = baseW * tr.scale * tr.sx * cw; val ph = baseH * tr.scale * tr.sy * ch
         val m = FloatArray(16); val proj = FloatArray(16); val mvp = FloatArray(16)
         Matrix.orthoM(proj, 0, 0f, cw.toFloat(), ch.toFloat(), 0f, -1f, 1f)
         Matrix.setIdentityM(m, 0)
@@ -333,7 +356,79 @@ class Compositor(private val text: TextRenderer) {
         return BitmapTexture(make()).also { bitmaps[key] = it }
     }
 
+    /** Прошлое кадра: уменьшенные яркости для поиска движения и полный кадр для шлейфа. */
+    private class History {
+        class Shot(val t: Long, val f: Fbo)
+        val shots = ArrayList<Shot>()
+        private var full: Fbo? = null
+        var trailT = -1L
+        var flow: Fbo? = null
+        var flowT = -1L
+        var flowDt = 42L
+
+        fun trail(w: Int, h: Int): Fbo {
+            full?.let { if (it.w == w && it.h == h) return it; it.release(); trailT = -1 }
+            return Fbo(w, h).also { full = it }
+        }
+
+        fun clearShots() { shots.forEach { it.f.release() }; shots.clear(); flowT = -1 }
+        fun release() { clearShots(); full?.release(); full = null; flow?.release(); flow = null }
+    }
+
+    /**
+     * Размытие по настоящему движению в кадре: сравниваем с кадром ~45 мс назад, находим,
+     * куда что сместилось, и тянем картинку вдоль этого пути.
+     */
+    private inner class FlowBlur {
+        fun apply(scene: Fbo, hs: History, amount: Float, t: Long, outName: String): Fbo {
+            val k = 96f / max(w, h)
+            val lw = max(8, (w * k).toInt()); val lh = max(8, (h * k).toInt())
+            val last = hs.shots.lastOrNull()
+            if (last != null && (t < last.t || t - last.t > 220 || last.f.w != lw || last.f.h != lh)) hs.clearShots()
+            glDisable(GL_BLEND)
+            if (hs.shots.lastOrNull()?.t != t) {
+                val f = if (hs.shots.size >= 6) hs.shots.removeAt(0).f else Fbo(lw, lh)
+                hs.shots += History.Shot(t, f)
+            }
+            val cur = hs.shots.last()
+            cur.f.bind()
+            pass("f:luma", Shaders.LUMA) { it.tex("uTex", 0, GL_TEXTURE_2D, scene.tex); it.f("uRes", lw.toFloat(), lh.toFloat()) }
+            // Движение ищем не чаще 30 раз в секунду: между соседними кадрами оно почти не меняется.
+            if (hs.flowT < 0 || t - hs.flowT >= 28 || t < hs.flowT) {
+            val prev = hs.shots.lastOrNull { t - it.t >= 40 } ?: hs.shots.first().takeIf { t - it.t >= 25 } ?: return scene
+
+            val f1 = fbo("F1", lw / 2, lh / 2); val f2 = fbo("F2", lw, lh); val f3 = hs.flow?.takeIf { it.w == lw && it.h == lh } ?: run { hs.flow?.release(); Fbo(lw, lh).also { hs.flow = it } }
+            fun pair(p: Program) { p.tex("uTex", 0, GL_TEXTURE_2D, cur.f.tex); p.tex("uTex2", 1, GL_TEXTURE_2D, prev.f.tex); p.f("uRes", lw.toFloat(), lh.toFloat()) }
+            f1.bind()
+            pass("f:coarse", Shaders.FLOW_COARSE) { pair(it) }
+            f2.bind()
+            pass("f:fine", Shaders.FLOW_FINE) { pair(it); it.tex("uFlow", 2, GL_TEXTURE_2D, f1.tex) }
+            // Сглаживаем и расширяем, чтобы след выходил за края предмета.
+            f3.bind()
+            pass("f:spread", Shaders.FLOW_SPREAD) { it.tex("uTex", 0, GL_TEXTURE_2D, f2.tex); it.f("uRes", lw.toFloat(), lh.toFloat()) }
+            hs.flowT = t
+            hs.flowDt = (t - prev.t).coerceAtLeast(25)
+            }
+            val f3 = hs.flow ?: return scene
+            val out = fbo(outName)
+            out.bind()
+            pass("f:blur", Shaders.flowBlur(if (fine) 22 else 10)) {
+                it.tex("uTex", 0, GL_TEXTURE_2D, scene.tex); it.tex("uTex2", 1, GL_TEXTURE_2D, f3.tex)
+                it.f("uRes", lw.toFloat(), lh.toFloat()); it.f("uP", amount * 1.5f * 42f / hs.flowDt)
+            }
+            return out
+        }
+
+        private fun pass(key: String, src: String, set: (Program) -> Unit) {
+            val p = programs.getOrPut(key) { Program(Shaders.VERT, src) }
+            p.use()
+            set(p)
+            fullscreen(p)
+        }
+    }
+
     fun release() {
+        hists.values.forEach { it.release() }; hists.clear()
         fbos.values.forEach { it.release() }; fbos.clear()
         bitmaps.values.forEach { it.release() }; bitmaps.clear()
     }

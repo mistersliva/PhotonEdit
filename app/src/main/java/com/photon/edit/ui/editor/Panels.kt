@@ -5,7 +5,13 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -68,7 +74,7 @@ fun PanelContent(vm: EditorViewModel, p: Panel) {
     when (p) {
         Panel.AUDIO -> AudioPanel(vm)
         Panel.VOICE -> VoicePanel(vm)
-        Panel.STICKERS -> StickerPanel(vm)
+        Panel.STICKERS -> PicturesPanel(vm)
         Panel.EFFECTS -> EffectsPanel(vm)
         Panel.EFFECT_AMOUNT -> EffectAmountPanel(vm)
         Panel.FILTERS -> FiltersPanel(vm)
@@ -87,6 +93,8 @@ fun PanelContent(vm: EditorViewModel, p: Panel) {
         Panel.MASK -> MaskPanel(vm)
         Panel.CHROMA -> ChromaPanel(vm)
         Panel.BEATS -> BeatsPanel(vm)
+        Panel.BEAT_EDIT -> BeatEditPanel(vm)
+        Panel.MOTION_BLUR -> MotionBlurPanel(vm)
         Panel.NONE -> Unit
     }
 }
@@ -138,6 +146,32 @@ private fun LookTile(vm: EditorViewModel, key: String, frame: Bitmap?, label: St
     Column(Modifier.width(72.dp).tap(desc = label, onClick = onClick), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.size(72.dp).border(2.dp, if (selected) Ph.light else Color.Transparent, RoundedCornerShape(18.dp)).padding(if (selected) 4.dp else 0.dp).clip(RoundedCornerShape(if (selected) 14.dp else 18.dp)).background(Ph.s3)) {
             img?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+        }
+        Spacer(Modifier.height(6.dp))
+        Txt(label, Type.small, color = if (selected) Ph.text else Ph.text2, lines = 1)
+    }
+}
+
+private val liveCache = android.util.LruCache<String, List<ImageBitmap>>(70)
+
+/** Карточка с маленьким зацикленным видео: настоящий рендер на кадре из проекта. */
+@Composable
+private fun LiveTile(vm: EditorViewModel, key: String, frame: Bitmap?, label: String, selected: Boolean, times: List<Long>, make: (Bitmap) -> Pair<Project, Map<String, Bitmap>>, onClick: () -> Unit) {
+    val k = "$key:${frame?.hashCode()}"
+    val shots by produceState(liveCache.get(k) ?: emptyList(), k) {
+        if (value.isEmpty() && frame != null) {
+            val (p, m) = make(frame)
+            val l = vm.engine.thumbs(p, times, 120, m).map { it.asImageBitmap() }
+            if (l.isNotEmpty()) { liveCache.put(k, l); value = l }
+        }
+    }
+    val tick = rememberInfiniteTransition(label = "live").animateFloat(0f, 1f, infiniteRepeatable(tween(times.size * 80, easing = LinearEasing)), label = "live")
+    Column(Modifier.width(72.dp).tap(desc = label, onClick = onClick), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(72.dp).border(2.dp, if (selected) Ph.light else Color.Transparent, RoundedCornerShape(18.dp)).padding(if (selected) 4.dp else 0.dp).clip(RoundedCornerShape(if (selected) 14.dp else 18.dp)).background(Ph.s3)) {
+            if (shots.isNotEmpty()) Canvas(Modifier.fillMaxSize()) {
+                val img = shots[(tick.value * shots.size).toInt().coerceIn(0, shots.lastIndex)]
+                drawImage(img, dstSize = androidx.compose.ui.unit.IntSize(size.width.toInt(), size.height.toInt()), filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium)
+            }
         }
         Spacer(Modifier.height(6.dp))
         Txt(label, Type.small, color = if (selected) Ph.text else Ph.text2, lines = 1)
@@ -215,22 +249,41 @@ private fun AdjustPanel(vm: EditorViewModel) {
 private fun EffectsPanel(vm: EditorViewModel) {
     val frame = sourceFrame(vm, vm.project.spanAt(vm.time)?.clip)
     val cur = vm.selLayer?.takeIf { it.kind == LayerKind.EFFECT }
-    var group by remember { mutableIntStateOf(0) }
+    var group by remember { mutableIntStateOf(Effects.groups.indexOfFirst { cur?.effectId in it.second }.coerceAtLeast(0)) }
+    var amount by remember { mutableFloatStateOf(cur?.effectAmount ?: .6f) }
     val shown = Effects.groups[group].second.mapNotNull { id -> Effects.all.firstOrNull { it.id == id } }
-    PanelShell(vm, "Эффекты", { if (cur != null) { TextAction("Сила и темп") { vm.panel = Panel.EFFECT_AMOUNT }; Spacer(Modifier.width(4.dp)) } }) {
+    val trial = vm.trial
+    DisposableEffect(Unit) { onDispose { vm.endTrial() } }
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().height(54.dp).padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Txt(if (trial != null) Effects.name(trial) else "Эффекты", Type.title, Modifier.weight(1f), lines = 1)
+            if (trial != null) {
+                TextAction("Убрать") { vm.endTrial() }
+                Spacer(Modifier.width(8.dp))
+                PrimaryButton(if (cur != null) "Заменить" else "Добавить", height = 38.dp) { vm.acceptTrial(amount); vm.panel = Panel.NONE }
+                Spacer(Modifier.width(8.dp))
+            } else IconBtn("check", "Готово", size = 42.dp, tint = Ph.light) { vm.panel = Panel.NONE }
+        }
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Effects.groups.forEachIndexed { i, g -> Chip(g.first, group == i) { group = i } }
         }
-        Spacer(Modifier.height(10.dp))
-        LazyVerticalGrid(GridCells.Adaptive(76.dp), Modifier.weight(1f), contentPadding = PaddingValues(16.dp, 2.dp, 16.dp, 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Spacer(Modifier.height(8.dp))
+        val list = rememberLazyListState()
+        LaunchedEffect(group) { list.scrollToItem(0) }
+        LazyRow(state = list, contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             items(shown, key = { it.id }) { e ->
-                Box(contentAlignment = Alignment.Center) {
-                    LookTile(vm, "e:" + e.id, frame, e.name, cur?.effectId == e.id, { b ->
-                        Triple(lookProject(b) { it }.copy(layers = listOf(Layer(kind = LayerKind.EFFECT, start = 0, duration = 2000, effectId = e.id, effectAmount = .7f))), 620L, mapOf("a" to b))
-                    }) { vm.addEffect(e.id) }
-                }
+                // Размытию по движению и шлейфу нужно движение: двигаем сам кадр.
+                val moving = e.id == "mblur" || e.id == "echo"
+                val selected = if (trial != null) trial == e.id else cur?.effectId == e.id
+                LiveTile(vm, "e:" + e.id, frame, e.name, selected, List(12) { 1112L + it * 47 }, { b ->
+                    lookProject(b) { c ->
+                        if (!moving) c else c.copy(keys = listOf(Keyframe(0, x = -.3f, scale = 1.7f), Keyframe(1112, x = -.3f, scale = 1.7f), Keyframe(1394, x = .3f, scale = 1.7f), Keyframe(1676, x = -.3f, scale = 1.7f)))
+                    }.copy(layers = listOf(Layer(id = "tile" + e.id, kind = LayerKind.EFFECT, start = 0, duration = 2000, effectId = e.id, effectAmount = .75f))) to mapOf("a" to b)
+                }) { if (vm.trial == e.id) vm.endTrial() else vm.tryEffect(e.id, amount) }
             }
         }
+        if (trial != null) SliderRow("Сила", amount, 0f..1f, ::pct, default = .6f, onStart = {}, onEnd = {}) { amount = it; vm.tryEffect(trial, it) }
+        else Txt("Нажмите на эффект, и он покажется на вашем видео", Type.small, Modifier.padding(start = 20.dp, top = 10.dp), color = Ph.text3)
     }
 }
 
@@ -259,14 +312,12 @@ private fun TransitionPanel(vm: EditorViewModel) {
         Spacer(Modifier.height(6.dp))
         LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             items(Transitions.all, key = { it.id }) { n ->
-                LookTile(vm, "t:${n.id}:${fb?.hashCode()}", if (fb == null) null else fa, n.name, t.id == n.id, { x ->
+                LiveTile(vm, "t:${n.id}:${fb?.hashCode()}", if (fb == null) null else fa, n.name, t.id == n.id, List(14) { 940L + it * 85 }, { x ->
                     val y = fb!!
-                    Triple(
-                        Project(ratio = Ratio.R1_1, clips = listOf(
-                            Clip(media = stillMedia("a", x), trimEnd = 2000, fill = true, transition = Transition(n.id, 1000)),
-                            Clip(media = stillMedia("b", y), trimEnd = 2000, fill = true),
-                        )), 1440L, mapOf("a" to x, "b" to y),
-                    )
+                    Project(ratio = Ratio.R1_1, clips = listOf(
+                        Clip(media = stillMedia("a", x), trimEnd = 2000, fill = true, transition = Transition(n.id, 1000)),
+                        Clip(media = stillMedia("b", y), trimEnd = 2000, fill = true),
+                    )) to mapOf("a" to x, "b" to y)
                 }) {
                     vm.setTransition(i, t.copy(id = n.id, durationMs = t.durationMs.coerceAtMost(max.toLong())))
                     if (n.id != "none") vm.previewTransition(i)
@@ -353,10 +404,19 @@ private fun VolumePanel(vm: EditorViewModel) {
         a?.let { vm.audio(it.id) { q -> q.copy(volume = x) } }
     }
     PanelShell(vm, "Громкость", { TextAction(if (v > 0) "Выключить звук" else "Включить звук") { set(if (v > 0) 0f else 1f) }; Spacer(Modifier.width(4.dp)) }) {
-        Spacer(Modifier.height(24.dp))
-        SliderRow("Уровень", v, 0f..1f, ::pct, default = 1f, onStart = vm::beginGesture, onEnd = vm::endGesture) { set(it) }
+        Spacer(Modifier.height(20.dp))
+        // Левая половина — до 100, правая — усиление до 1000.
+        SliderRow("Уровень", volumeToSlider(v), 0f..1f, { pct(sliderToVolume(it)) }, default = .5f, onStart = vm::beginGesture, onEnd = vm::endGesture) { set(sliderToVolume(it)) }
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(.5f, 1f, 2f, 3f, 5f, 10f).forEach { q -> Chip(pct(q) + "%", abs(v - q) < .005f) { set(q) } }
+        }
+        if (v > 1.5f) Txt("На большой громкости звук может хрипеть", Type.small, Modifier.padding(start = 20.dp, top = 10.dp), color = Ph.text3)
     }
 }
+
+private fun sliderToVolume(x: Float) = if (x <= .5f) (x * 200).roundToInt() / 100f else 10f.pow((x - .5f) * 2).let { (it * 100).roundToInt() / 100f }
+private fun volumeToSlider(v: Float) = if (v <= 1f) v / 2 else .5f + kotlin.math.log10(v.coerceAtMost(10f)) / 2
 
 @Composable
 private fun FadePanel(vm: EditorViewModel) {
@@ -375,7 +435,7 @@ private fun FadePanel(vm: EditorViewModel) {
 @Composable
 private fun TransformPanel(vm: EditorViewModel) {
     val c = vm.selClip; val l = vm.selLayer
-    val t = (c?.transform ?: l?.transform ?: return).let { b -> vm.poseKey()?.let { b.copy(x = it.x, y = it.y, scale = it.scale, rotation = it.rotation) } ?: b }
+    val t = (c?.transform ?: l?.transform ?: return).let { b -> vm.poseKey()?.let { b.copy(x = it.x, y = it.y, scale = it.scale, rotation = it.rotation, sx = it.sx, sy = it.sy) } ?: b }
     fun pose(f: (Keyframe) -> Keyframe) = vm.setPose(f)
     fun set(f: (Transform) -> Transform) {
         c?.let { vm.clip(it.id) { q -> q.copy(transform = f(q.transform)) } }
@@ -391,9 +451,12 @@ private fun TransformPanel(vm: EditorViewModel) {
             Square("fliph", "Отразить", t.flipH, Modifier.weight(1f)) { set { it.copy(flipH = !it.flipH) } }
             Square("flipv", "Перевернуть", t.flipV, Modifier.weight(1f)) { set { it.copy(flipV = !it.flipV) } }
         }
-        Spacer(Modifier.height(12.dp))
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(top = 8.dp, bottom = 12.dp)) {
         SliderRow("Размер", t.scale.coerceIn(.1f, 4f), .1f..4f, ::pct, origin = 1f, default = 1f, onStart = vm::beginGesture, onEnd = vm::endGesture) { v -> pose { it.copy(scale = v) } }
         SliderRow("Поворот", t.rotation.coerceIn(-180f, 180f), -180f..180f, { "${it.roundToInt()}°" }, origin = 0f, default = 0f, onStart = vm::beginGesture, onEnd = vm::endGesture) { v -> pose { it.copy(rotation = v) } }
+        SliderRow("Растяг вбок", t.sx.coerceIn(.2f, 4f), .2f..4f, ::pct, origin = 1f, default = 1f, onStart = vm::beginGesture, onEnd = vm::endGesture) { v -> pose { it.copy(sx = v) } }
+        SliderRow("Растяг вверх", t.sy.coerceIn(.2f, 4f), .2f..4f, ::pct, origin = 1f, default = 1f, onStart = vm::beginGesture, onEnd = vm::endGesture) { v -> pose { it.copy(sy = v) } }
+        }
     }
 }
 
@@ -428,12 +491,15 @@ private fun OpacityPanel(vm: EditorViewModel) {
 @Composable
 private fun AudioPanel(vm: EditorViewModel) {
     val file = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> u?.let { vm.addAudio(it, AudioKind.MUSIC) } }
+    val video = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { u -> u?.let { vm.addAudioFromVideo(it) } }
     PanelShell(vm, "Звук") {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 BigAction("folder", "Музыка с устройства", Ph.teal, Modifier.weight(1f)) { vm.pause(); file.launch(arrayOf("audio/*")) }
-                BigAction("mic", "Записать голос", Ph.lime, Modifier.weight(1f)) { vm.panel = Panel.VOICE }
+                BigAction("film", "Звук из видео", Ph.blue, Modifier.weight(1f)) { vm.pause(); video.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) }
             }
+            Spacer(Modifier.height(10.dp))
+            BigAction("mic", "Записать голос", Ph.lime, Modifier.fillMaxWidth()) { vm.panel = Panel.VOICE }
             Spacer(Modifier.height(14.dp))
             Txt("Звуковые эффекты", Type.label, color = Ph.text2)
             Spacer(Modifier.height(8.dp))
@@ -484,25 +550,25 @@ private fun VoicePanel(vm: EditorViewModel) {
     }
 }
 
-// ---------- Стикеры ----------
+// ---------- Картинки ----------
 
 @Composable
-private fun StickerPanel(vm: EditorViewModel) {
-    var g by remember { mutableIntStateOf(0) }
-    PanelShell(vm, "Стикеры") {
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Chip("Фигуры", g < 0, icon = "shapes") { g = -1 }
-            emojiGroups.forEachIndexed { i, (n, _) -> Chip(n, g == i) { g = i } }
+private fun PicturesPanel(vm: EditorViewModel) {
+    val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { u -> u?.let { vm.addOverlayMedia(it) } }
+    PanelShell(vm, "Картинки") {
+        Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            BigAction("search", "Найти в Pinterest", Ph.coral, Modifier.weight(1f)) { vm.pause(); vm.panel = Panel.NONE; vm.pinOpen = true }
+            BigAction("image", "Из галереи", Ph.blue, Modifier.weight(1f)) { vm.pause(); gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(14.dp))
+        Txt("Фигуры", Type.label, Modifier.padding(horizontal = 20.dp), color = Ph.text2)
+        Spacer(Modifier.height(4.dp))
         LazyVerticalGrid(GridCells.Adaptive(52.dp), Modifier.weight(1f), contentPadding = PaddingValues(12.dp, 0.dp, 12.dp, 12.dp)) {
-            if (g < 0) items(shapeIds) { s ->
+            items(shapeIds) { s ->
                 Box(Modifier.height(56.dp).tap(scaleTo = .8f, desc = s) { vm.addShape(s) }, contentAlignment = Alignment.Center) {
                     val img = remember(s) { vm.engine.text.shape(s, 0xFFF6F2EA, 96).asImageBitmap() }
                     Image(img, null, Modifier.size(34.dp))
                 }
-            } else items(emojiGroups[g].second) { e ->
-                Box(Modifier.height(52.dp).tap(scaleTo = .8f, desc = e) { vm.addSticker(e) }, contentAlignment = Alignment.Center) { Txt(e, Type.body.copy(fontSize = 30.sp, lineHeight = 36.sp)) }
             }
         }
     }

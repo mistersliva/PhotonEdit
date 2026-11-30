@@ -16,7 +16,9 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -76,6 +78,7 @@ fun EditorScreen(id: String, onClose: () -> Unit) {
         when {
             exporting -> if (ExportManager.state.value !is ExportState.Running) { exporting = false; ExportManager.reset() }
             full -> full = false
+            vm.pinOpen -> vm.pinOpen = false
             vm.panel != Panel.NONE -> vm.panel = Panel.NONE
             vm.selection != null -> vm.select(null)
             else -> { vm.pause(); vm.saveNow(); onClose() }
@@ -116,6 +119,9 @@ fun EditorScreen(id: String, onClose: () -> Unit) {
             }
         }
         AnimatedVisibility(full, enter = fadeIn(), exit = fadeOut()) { FullPreview(vm) { full = false } }
+        AnimatedVisibility(vm.pinOpen, enter = fadeIn(tween(160)) + slideInVertically(spring(stiffness = 500f)) { it / 8 }, exit = fadeOut(tween(120))) {
+            PinBrowser({ vm.pinOpen = false }) { url -> vm.pinOpen = false; vm.addWebImage(url) }
+        }
         AnimatedVisibility(exporting, enter = fadeIn(tween(180)) + slideInVertically(spring(stiffness = 500f)) { it / 8 }, exit = fadeOut()) {
             ExportScreen(vm) { exporting = false; ExportManager.reset() }
         }
@@ -222,7 +228,9 @@ private fun Deck(vm: EditorViewModel, actions: ToolActions, modifier: Modifier, 
             if (vm.panel != Panel.NONE) shown = vm.panel
             Column(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)).background(Ph.s1)
-                    .border(1.dp, Ph.line, RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)),
+                    .border(1.dp, Ph.line, RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp))
+                    // Пустое место панели не должно пропускать касания на ленту под ней.
+                    .pointerInput(Unit) { detectTapGestures { } },
             ) {
                 Box(Modifier.fillMaxWidth().height(if (typing) 106.dp else TimelineH + ToolbarH - 88.dp)) { PanelContent(vm, shown) }
                 if (!textPanel) Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
@@ -301,8 +309,9 @@ private fun toolsFor(vm: EditorViewModel, a: ToolActions, kind: String): List<To
         kind == "root" -> listOf(
             Tool("cut", "Правка", enabled = vm.project.clips.isNotEmpty()) { vm.project.spanAt(vm.time)?.let { vm.select(Selection(SelKind.CLIP, it.clip.id)) } },
             Tool("music", "Звук", run = open(Panel.AUDIO)),
+            Tool("beat", "На биты", enabled = vm.project.clips.size > 1, run = open(Panel.BEAT_EDIT)),
             Tool("text", "Текст") { vm.addText() },
-            Tool("sticker", "Стикеры", run = open(Panel.STICKERS)),
+            Tool("image", "Картинки", run = open(Panel.STICKERS)),
             Tool("overlay", "Наложение", run = a.addOverlay),
             Tool("effects", "Эффекты", run = open(Panel.EFFECTS)),
             Tool("filters", "Фильтры", run = open(Panel.FILTERS)),
@@ -318,6 +327,8 @@ private fun toolsFor(vm: EditorViewModel, a: ToolActions, kind: String): List<To
                 split,
                 Tool("motion", "Движение", active = !c?.keys.isNullOrEmpty(), run = open(Panel.MOTION)),
                 Tool("speed", "Скорость", active = c?.speed != 1f || c.curve.isNotEmpty(), run = open(Panel.SPEED)).takeIf { video },
+                Tool("stretch", "Растянуть", active = vm.stretchMode) { vm.stretchMode = !vm.stretchMode; vm.message = if (vm.stretchMode) "Тяните за край: длина меняется вместе со скоростью" else "Край снова обрезает" }.takeIf { video },
+                Tool("mblur", "Motion blur", active = c != null && (c.flowBlur > 0f || (c.motionBlur > 0f && c.keys.isNotEmpty())), run = open(Panel.MOTION_BLUR)),
                 Tool("reverse", "Реверс", active = c?.reversedFrom != null) { vm.toggleReverse() }.takeIf { video },
                 Tool(if (c?.muted == true) "mute" else "volume", "Громкость", run = open(Panel.VOLUME)).takeIf { video && c!!.media.hasAudio },
                 Tool("filters", "Фильтры", active = c?.filterId != "none", run = open(Panel.FILTERS)),
@@ -358,6 +369,7 @@ private fun toolsFor(vm: EditorViewModel, a: ToolActions, kind: String): List<To
                 Tool("wand", "Хромакей", active = l?.chroma != null, run = open(Panel.CHROMA)),
                 Tool("reverse", "Реверс", active = l?.reversedFrom != null) { vm.toggleReverse() }.takeIf { l?.isVideo == true },
                 Tool("speed", "Скорость", active = l?.speed != 1f, run = open(Panel.SPEED)).takeIf { l?.isVideo == true },
+                Tool("stretch", "Растянуть", active = vm.stretchMode) { vm.stretchMode = !vm.stretchMode; vm.message = if (vm.stretchMode) "Тяните за край: длина меняется вместе со скоростью" else "Край снова обрезает" }.takeIf { l?.isVideo == true },
                 Tool("volume", "Громкость", run = open(Panel.VOLUME)).takeIf { l?.isVideo == true && l.media!!.hasAudio },
                 Tool("filters", "Фильтры", active = l?.filterId != "none", run = open(Panel.FILTERS)),
                 Tool("adjust", "Цвет", active = l?.adjust?.isNeutral == false, run = open(Panel.ADJUST)),
@@ -370,7 +382,7 @@ private fun toolsFor(vm: EditorViewModel, a: ToolActions, kind: String): List<To
             listOf(
                 Tool("beat", "Биты", active = !s?.beats.isNullOrEmpty(), run = open(Panel.BEATS)), split, Tool("volume", "Громкость", run = open(Panel.VOLUME)),
                 Tool("fade", "Затухание", active = (s?.fadeInMs ?: 0) + (s?.fadeOutMs ?: 0) > 0, run = open(Panel.FADE)),
-                Tool("speed", "Скорость", active = s?.speed != 1f, run = open(Panel.SPEED)), dup, delete,
+                Tool("speed", "Скорость", active = s?.speed != 1f, run = open(Panel.SPEED)), Tool("stretch", "Растянуть", active = vm.stretchMode) { vm.stretchMode = !vm.stretchMode; vm.message = if (vm.stretchMode) "Тяните за край: длина меняется вместе со скоростью" else "Край снова обрезает" }, dup, delete,
             )
         }
         else -> emptyList()

@@ -94,7 +94,7 @@ class Exporter(private val ctx: Context, private val p: Project, private val s: 
             egl = Egl()
             val win = egl.createWindow(input) ?: error("Не удалось создать поверхность кодека")
             egl.makeCurrent(win)
-            val comp = Compositor(TextRenderer(ctx))
+            val comp = Compositor(TextRenderer(ctx), fine = true)
             muxer = MediaMuxer(file.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             val mux = muxer
             var vTrack = -1
