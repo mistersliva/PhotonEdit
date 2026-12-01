@@ -62,6 +62,10 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     var busyCancel by mutableStateOf<(() -> Unit)?>(null)
     var message by mutableStateOf<String?>(null)
 
+    /** Курсор в текстовом поле: горячие клавиши молчат. */
+    var typing = false
+    var desktop = false
+
     private val undoStack = ArrayDeque<Project>()
     private val redoStack = ArrayDeque<Project>()
     var canUndo by mutableStateOf(false)

@@ -1,6 +1,6 @@
-# Photon — видеоредактор для Android
+# Photon — видеоредактор для Android и Windows
 
-Монтаж и эдиты на телефоне: ключевые кадры с кривыми, velocity, маски, биты. Kotlin, Jetpack Compose, собственный OpenGL-движок. Android 10 и новее.
+Монтаж и эдиты на телефоне и компьютере: ключевые кадры с кривыми, velocity, маски, биты. Kotlin, Compose, собственный OpenGL-движок. Android 10 и новее, Windows 10 и новее (64 бита).
 
 <p>
   <img src="docs/home.jpg" width="24%" alt="Главный экран">
@@ -9,7 +9,7 @@
   <img src="docs/effects.jpg" width="24%" alt="Эффекты">
 </p>
 
-Готовый APK — в разделе [Releases](../../releases).
+Готовые APK и ZIP для Windows — в разделе [Releases](../../releases).
 
 ## Что умеет
 
@@ -18,6 +18,7 @@
 - **Ритм:** поиск битов с меняющимся темпом, переходы на биты одной кнопкой, нарезка под бит, эффекты, которые сами попадают в бит.
 - **Картинка:** фильтры, цветокоррекция, переходы, эффекты с живыми примерами, текст с анимацией, фигуры, картинки из Pinterest, наложения.
 - **Звук:** музыка, звук из видео, запись голоса, встроенные эффекты, громкость до 1000%, затухание.
+- **Телефон и ПК:** проект с видео переносится одним файлом `.photon` в обе стороны.
 - **Экспорт:** до 4K и 60 кадров/с, H.264 или HEVC.
 
 ## Сборка
@@ -25,6 +26,9 @@
 ```
 gradlew.bat :app:assembleRelease
 gradlew.bat :app:testDebugUnitTest
+gradlew.bat :desktop:run
+gradlew.bat :desktop:test
+gradlew.bat :desktop:createDistributable
 ```
 
 Нужны JDK 17 и Android SDK 36 (путь — `sdk.dir` в `local.properties`).
@@ -43,7 +47,10 @@ gradlew.bat :app:testDebugUnitTest
 | `data` | Хранилище, миниатюры, волны, поиск битов, синтез звуков |
 | `ui` | Тема, иконки, компоненты, экраны |
 
+Версия для ПК (`desktop`) собирается из тех же файлов модели, шейдеров, ленты и панелей. Классы Android для них подменяет пакет `compat`, видео и звук идут через FFmpeg, картинка — через настольный OpenGL (LWJGL).
+
 ## Лицензия
 
 Код распространяется по [GNU GPL 3.0](LICENSE).
 Шрифты в `res/font` — из Google Fonts, у них своя лицензия: SIL OFL.
+В сборку для Windows входит FFmpeg (GPL).

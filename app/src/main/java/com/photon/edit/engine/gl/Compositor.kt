@@ -121,6 +121,14 @@ class Compositor(private val text: TextRenderer, private val fine: Boolean = fal
     }
 
     fun read(texture: Int, rw: Int, rh: Int): Bitmap {
+        val buf = java.nio.ByteBuffer.allocateDirect(rw * rh * 4)
+        readInto(texture, rw, rh, buf)
+        return Bitmap.createBitmap(rw, rh, Bitmap.Config.ARGB_8888).apply { copyPixelsFromBuffer(buf) }
+    }
+
+    /** Пиксели сверху вниз, RGBA. */
+    fun readInto(texture: Int, rw: Int, rh: Int, buf: java.nio.ByteBuffer) {
+        buf.clear()
         val f = fbo("R", rw, rh)
         f.bind()
         glDisable(GL_BLEND)
@@ -133,10 +141,9 @@ class Compositor(private val text: TextRenderer, private val fine: Boolean = fal
         glVertexAttribPointer(0, 2, GL_FLOAT, false, 0, fullPos)
         glVertexAttribPointer(1, 2, GL_FLOAT, false, 0, fullTex)
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4)
-        val buf = java.nio.ByteBuffer.allocateDirect(rw * rh * 4)
         glReadPixels(0, 0, rw, rh, GL_RGBA, GL_UNSIGNED_BYTE, buf)
         glBindFramebuffer(GL_FRAMEBUFFER, 0)
-        return Bitmap.createBitmap(rw, rh, Bitmap.Config.ARGB_8888).apply { copyPixelsFromBuffer(buf) }
+        buf.rewind()
     }
 
     private fun mainReady(m: MainItem?, src: FrameSource): Boolean {

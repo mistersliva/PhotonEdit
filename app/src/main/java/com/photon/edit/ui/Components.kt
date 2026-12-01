@@ -51,6 +51,9 @@ import androidx.compose.ui.window.Dialog
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+/** На телефоне у панели есть кнопка «Готово», на ПК панель всегда открыта. */
+val LocalPanelDone = staticCompositionLocalOf { true }
+
 @Composable
 fun Txt(text: String, style: TextStyle = Type.body, modifier: Modifier = Modifier, color: Color = style.color, lines: Int = Int.MAX_VALUE, align: TextAlign = TextAlign.Unspecified) {
     BasicText(text, modifier, style.copy(color = color, textAlign = align), overflow = TextOverflow.Ellipsis, maxLines = lines)
@@ -245,7 +248,7 @@ fun ColorRow(selected: Long, onSelect: (Long) -> Unit, modifier: Modifier = Modi
 
 @Composable
 fun SheetDialog(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    Dialog(onDismiss) {
+    Dialog(onDismissRequest = onDismiss) {
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(Ph.s2).padding(22.dp), content = content)
     }
 }

@@ -1,7 +1,5 @@
 package com.photon.edit.ui.editor
 
-import android.graphics.SurfaceTexture
-import android.view.TextureView
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -33,7 +31,6 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import com.photon.edit.engine.poseAtLocal
 import com.photon.edit.engine.baseSize
 import com.photon.edit.engine.clipBaseSize
@@ -74,20 +71,7 @@ fun PreviewPane(vm: EditorViewModel, modifier: Modifier = Modifier, interactive:
         val fitW = if (maxWidth / maxHeight > r) maxHeight * r else maxWidth
         val fitH = fitW / r
         Box(Modifier.size(fitW, fitH).clip(RoundedCornerShape(corner.dp)).background(Color.Black)) {
-            AndroidView(
-                factory = { ctx ->
-                    TextureView(ctx).apply {
-                        isOpaque = true
-                        surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                            override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) { vm.engine.attach(st, w, h) }
-                            override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) { vm.engine.attach(st, w, h) }
-                            override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean { vm.engine.detach(st); return false }
-                            override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
-                        }
-                    }
-                },
-                modifier = Modifier.fillMaxSize(),
-            )
+            PreviewSurface(vm, Modifier.fillMaxSize())
         }
         if (interactive) Canvas2(vm, Modifier.fillMaxSize(), fitW, fitH)
     }
@@ -220,7 +204,7 @@ private fun Canvas2(vm: EditorViewModel, modifier: Modifier, fitW: androidx.comp
                     if (hit != null) {
                         if (hit.kind == LayerKind.TEXT && vm.selection?.id == hit.id && now - lastTap < 350) { vm.panel = Panel.TEXT_STYLE; vm.editingText = hit.id }
                         else vm.select(Selection(SelKind.LAYER, hit.id))
-                    } else if (vm.panel == Panel.NONE) {
+                    } else if (vm.panel == Panel.NONE || vm.desktop) {
                         val inCanvas = p.x in o.x..o.x + cw && p.y in o.y..o.y + ch
                         if (vm.selection != null) vm.select(null)
                         else if (inCanvas) vm.toggle()

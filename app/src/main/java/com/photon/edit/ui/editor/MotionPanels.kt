@@ -4,10 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -48,7 +45,7 @@ fun MotionPanel(vm: EditorViewModel) {
         Spacer(Modifier.height(10.dp))
         when (tab) {
             0 -> {
-                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TileList {
                     items(motionPresets) { m ->
                         Column(
                             Modifier.size(78.dp, 70.dp).tap(desc = m.name) { vm.applyMotion(m) }.clip(RoundedCornerShape(18.dp)).background(Ph.s3),
@@ -188,7 +185,7 @@ private fun EaseEditor(e: Ease, modifier: Modifier, onStart: () -> Unit, onEnd: 
 @Composable
 fun VelocityEditor(vm: EditorViewModel) {
     val c = vm.selClip ?: return
-    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    ChipRow {
         Chip("Выкл", c.curve.isEmpty()) { vm.setCurve(emptyList()) }
         speedPresets.forEach { s -> Chip(s.name, c.curve == s.points) { vm.setCurve(s.points); vm.project.spanOf(c.id)?.let { vm.seek(it.start); vm.engine.play() } } }
     }
@@ -285,7 +282,7 @@ fun MaskPanel(vm: EditorViewModel) {
     PanelShell(vm, "Маска", {
         if (m.kind != MaskKind.NONE) { TextAction(if (m.invert) "Обычная" else "Инверсия") { vm.setMask { it.copy(invert = !it.invert) } }; Spacer(Modifier.width(4.dp)) }
     }) {
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ChipRow {
             MaskKind.entries.forEach { k -> Chip(k.label, m.kind == k) { vm.setMask { it.copy(kind = k) } } }
         }
         if (m.kind != MaskKind.NONE) Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 12.dp)) {
@@ -308,7 +305,7 @@ fun MaskPanel(vm: EditorViewModel) {
 fun ChromaPanel(vm: EditorViewModel) {
     val c = vm.selClip?.chroma ?: vm.selLayer?.chroma
     PanelShell(vm, "Хромакей") {
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        ChipRow {
             Chip("Выкл", c == null) { vm.setChroma(null) }
             Chip("По краям кадра", false, icon = "sparkles") { vm.autoChroma() }
             Chip("Зелёный", c?.color == 0xFF00C83C) { vm.setChroma((c ?: ChromaSpec()).copy(color = 0xFF00C83C)) }
@@ -352,7 +349,7 @@ fun BeatEditPanel(vm: EditorViewModel) {
     PanelShell(vm, "Переходы на биты", { Txt(if (n > 0) "Битов: $n" else "Биты найду сам", Type.small, color = Ph.text3); Spacer(Modifier.width(6.dp)) }) {
         Segmented(listOf(1 to "1 бит", 2 to "2 бита", 4 to "4 бита", 8 to "8 бит"), every, Modifier.fillMaxWidth().padding(horizontal = 16.dp)) { every = it }
         Spacer(Modifier.height(10.dp))
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ChipRow {
             beatMixes.forEach { (name, _) -> Chip(name, pick == name) { pick = name } }
             Transitions.all.drop(1).forEach { t -> Chip(t.name, pick == t.id) { pick = t.id } }
         }
@@ -374,7 +371,7 @@ fun BeatsPanel(vm: EditorViewModel) {
         if (curve.isNotEmpty()) { Bpm(vm, a, curve); Spacer(Modifier.width(10.dp)) }
         if (a.beats.isNotEmpty()) { TextAction("Очистить") { vm.audio(a.id) { it.copy(beats = emptyList()) } }; Spacer(Modifier.width(4.dp)) }
     }) {
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ChipRow {
             Chip("Найти биты", a.beats.isEmpty(), icon = "beat") { vm.detectBeats() }
             Chip("Метка под лучом", false, icon = "plus") { vm.toggleBeatHere() }
             if (a.beats.size > 3) Chip("Через один", false) { vm.thinBeats(2) }

@@ -5,3 +5,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "PhotonEdit"
 include(":app")
+include(":desktop")

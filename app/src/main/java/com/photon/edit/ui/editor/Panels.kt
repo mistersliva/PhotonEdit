@@ -17,15 +17,10 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -105,7 +100,7 @@ fun PanelShell(vm: EditorViewModel, title: String, action: (@Composable RowScope
         Row(Modifier.fillMaxWidth().height(54.dp).padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Txt(title, Type.title, Modifier.weight(1f), lines = 1)
             action?.invoke(this)
-            IconBtn("check", "Готово", size = 42.dp, tint = Ph.light) { vm.panel = Panel.NONE }
+            if (LocalPanelDone.current) IconBtn("check", "Готово", size = 42.dp, tint = Ph.light) { vm.panel = Panel.NONE }
         }
         content()
     }
@@ -193,12 +188,12 @@ private fun FiltersPanel(vm: EditorViewModel) {
     var group by remember { mutableStateOf<String?>(null) }
     val list = Filters.all.filter { group == null || it.id == "none" || it.group == group }
     PanelShell(vm, "Фильтры", { if (vm.project.clips.size > 1 && layer == null) { TextAction("Ко всем") { vm.applyLookToAll() }; Spacer(Modifier.width(4.dp)) } }) {
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ChipRow {
             Chip("Все", group == null) { group = null }
             Filters.groups.forEach { g -> Chip(g, group == g) { group = g } }
         }
         Spacer(Modifier.height(12.dp))
-        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        TileList {
             items(list, key = { it.id }) { f ->
                 LookTile(vm, "f:" + f.id, frame, f.name, id == f.id, { b -> Triple(lookProject(b) { it.copy(filterId = f.id) }, 0L, mapOf("a" to b)) }) { vm.setFilter(f.id) }
             }
@@ -220,7 +215,7 @@ private fun AdjustPanel(vm: EditorViewModel) {
         if (vm.project.clips.size > 1 && layer == null) { TextAction("Ко всем") { vm.applyLookToAll() }; Spacer(Modifier.width(4.dp)) }
     }) {
         Spacer(Modifier.height(8.dp))
-        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        TileList {
             itemsIndexed(adjustParams) { n, q ->
                 val v = q.get(a)
                 val on = n == i
@@ -262,15 +257,13 @@ private fun EffectsPanel(vm: EditorViewModel) {
                 Spacer(Modifier.width(8.dp))
                 PrimaryButton(if (cur != null) "Заменить" else "Добавить", height = 38.dp) { vm.acceptTrial(amount); vm.panel = Panel.NONE }
                 Spacer(Modifier.width(8.dp))
-            } else IconBtn("check", "Готово", size = 42.dp, tint = Ph.light) { vm.panel = Panel.NONE }
+            } else if (LocalPanelDone.current) IconBtn("check", "Готово", size = 42.dp, tint = Ph.light) { vm.panel = Panel.NONE }
         }
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ChipRow {
             Effects.groups.forEachIndexed { i, g -> Chip(g.first, group == i) { group = i } }
         }
         Spacer(Modifier.height(8.dp))
-        val list = rememberLazyListState()
-        LaunchedEffect(group) { list.scrollToItem(0) }
-        LazyRow(state = list, contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        TileList(group) {
             items(shown, key = { it.id }) { e ->
                 // Размытию по движению и шлейфу нужно движение: двигаем сам кадр.
                 val moving = e.id == "mblur" || e.id == "echo"
@@ -310,7 +303,7 @@ private fun TransitionPanel(vm: EditorViewModel) {
     val max = (minOf(a.duration, b.duration) / 2).coerceIn(200, 2500).toFloat()
     PanelShell(vm, "Переход", { if (vm.project.clips.size > 2) { TextAction("Ко всем") { vm.setTransitionAll(t); vm.message = "Переход стоит на всех стыках" }; Spacer(Modifier.width(4.dp)) } }) {
         Spacer(Modifier.height(6.dp))
-        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        TileList {
             items(Transitions.all, key = { it.id }) { n ->
                 LiveTile(vm, "t:${n.id}:${fb?.hashCode()}", if (fb == null) null else fa, n.name, t.id == n.id, List(14) { 940L + it * 85 }, { x ->
                     val y = fb!!
@@ -337,7 +330,7 @@ private fun TransitionPanel(vm: EditorViewModel) {
 private fun RatioPanel(vm: EditorViewModel) {
     PanelShell(vm, "Формат кадра") {
         Spacer(Modifier.height(10.dp))
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        ChipRow {
             Ratio.entries.forEach { r ->
                 val on = vm.project.ratio == r
                 Column(
@@ -385,7 +378,7 @@ private fun SpeedPanel(vm: EditorViewModel) {
             Spacer(Modifier.height(8.dp))
             if (tab == 1) { VelocityEditor(vm); return@PanelShell }
         }
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ChipRow {
             listOf(.25f, .5f, .75f, 1f, 1.25f, 1.5f, 2f, 3f, 4f).forEach { q -> Chip("${trimNum(q)}×", abs(s - q) < .005f && vm.selClip?.curve.isNullOrEmpty()) { vm.setSpeed(q) } }
         }
         Spacer(Modifier.height(6.dp))
@@ -408,7 +401,7 @@ private fun VolumePanel(vm: EditorViewModel) {
         // Левая половина — до 100, правая — усиление до 1000.
         SliderRow("Уровень", volumeToSlider(v), 0f..1f, { pct(sliderToVolume(it)) }, default = .5f, onStart = vm::beginGesture, onEnd = vm::endGesture) { set(sliderToVolume(it)) }
         Spacer(Modifier.height(8.dp))
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ChipRow {
             listOf(.5f, 1f, 2f, 3f, 5f, 10f).forEach { q -> Chip(pct(q) + "%", abs(v - q) < .005f) { set(q) } }
         }
         if (v > 1.5f) Txt("На большой громкости звук может хрипеть", Type.small, Modifier.padding(start = 20.dp, top = 10.dp), color = Ph.text3)
@@ -475,7 +468,7 @@ private fun OpacityPanel(vm: EditorViewModel) {
     PanelShell(vm, "Вид") {
         if (l.shape != null) { ColorRow(l.shapeColor, { c -> vm.layer(l.id) { it.copy(shapeColor = c) } }); Spacer(Modifier.height(8.dp)) }
         Txt("Смешение", Type.small, Modifier.padding(start = 20.dp, bottom = 6.dp))
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ChipRow {
             blendModes.forEach { b -> Chip(b.name, l.blend == b.id) { vm.layer(l.id) { it.copy(blend = b.id) } } }
         }
         Spacer(Modifier.height(8.dp))
@@ -587,7 +580,7 @@ private fun AnimationPanel(vm: EditorViewModel) {
         Spacer(Modifier.height(14.dp))
         val items = (if (tab == 2) Anims.loop else Anims.inOut).filter { it.id != "type" || l.kind == LayerKind.TEXT }
         val cur = when (tab) { 0 -> l.animIn; 1 -> l.animOut; else -> l.animLoop }
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ChipRow {
             items.forEach { n ->
                 Chip(n.name, cur == n.id) {
                     vm.layer(l.id) { when (tab) { 0 -> it.copy(animIn = n.id, animInMs = if (n.id == "type" && it.animIn != "type") minOf(1200, it.duration / 2) else it.animInMs); 1 -> it.copy(animOut = n.id); else -> it.copy(animLoop = n.id) } }
@@ -639,16 +632,16 @@ private fun TextPanel(vm: EditorViewModel) {
                     field = v
                     if (v.text != old) set { it.copy(text = v.text) }
                 },
-                Modifier.weight(1f).focusRequester(focus).onFocusChanged { if (it.isFocused && !focused) vm.beginGesture() else if (!it.isFocused && focused) vm.endGesture(); focused = it.isFocused }
+                Modifier.weight(1f).focusRequester(focus).onFocusChanged { if (it.isFocused && !focused) vm.beginGesture() else if (!it.isFocused && focused) vm.endGesture(); focused = it.isFocused; vm.typing = focused }
                     .clip(RoundedCornerShape(14.dp)).background(Ph.s3).padding(horizontal = 14.dp, vertical = 11.dp),
                 textStyle = Type.body, maxLines = 2, cursorBrush = SolidColor(Ph.amber),
             )
-            IconBtn("check", "Готово", size = 46.dp, tint = Ph.light) {
+            if (LocalPanelDone.current) IconBtn("check", "Готово", size = 46.dp, tint = Ph.light) {
                 fm.clearFocus()
                 if (field.text.isBlank()) vm.deleteSelected() else vm.panel = Panel.NONE
             }
         }
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 4.dp)) {
+        ChipRow(0) {
             listOf("Стили", "Шрифт", "Цвет", "Обводка", "Плашка", "Тень", "Строка").forEachIndexed { i, n ->
                 Column(Modifier.height(40.dp).tap { tab = i; fm.clearFocus() }.padding(horizontal = 10.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                     Txt(n, Type.label, color = if (tab == i) Ph.text else Ph.text3)
@@ -659,7 +652,7 @@ private fun TextPanel(vm: EditorViewModel) {
         }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(top = 4.dp, bottom = 10.dp)) {
             when (tab) {
-                0 -> LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                0 -> TileList {
                     items(textPresets) { p ->
                         Column(Modifier.width(92.dp).tap(desc = p.name) { set { p.spec.copy(text = it.text, align = it.align) } }, horizontalAlignment = Alignment.CenterHorizontally) {
                             Box(Modifier.size(92.dp, 66.dp).clip(RoundedCornerShape(16.dp)).background(Ph.s3).padding(8.dp), contentAlignment = Alignment.Center) { PresetSample(vm, p) }
@@ -668,7 +661,7 @@ private fun TextPanel(vm: EditorViewModel) {
                         }
                     }
                 }
-                1 -> Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                1 -> ChipRow {
                     Fonts.all.forEach { f ->
                         val on = s.font == f.id
                         Box(Modifier.height(56.dp).tap(desc = f.name) { set { it.copy(font = f.id) } }.clip(RoundedCornerShape(16.dp)).background(if (on) Ph.light else Ph.s3).padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
@@ -712,7 +705,7 @@ private fun TextPanel(vm: EditorViewModel) {
 }
 
 @Composable
-private fun PresetSample(vm: EditorViewModel, p: TextPreset) {
+fun PresetSample(vm: EditorViewModel, p: TextPreset) {
     val img by produceState<ImageBitmap?>(null, p) {
         value = withContext(Dispatchers.Default) { vm.engine.text.render(p.spec.copy(text = "Свет"), 1080f, .5f, 1f).asImageBitmap() }
     }

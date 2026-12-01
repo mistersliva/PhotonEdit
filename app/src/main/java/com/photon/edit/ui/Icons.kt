@@ -110,6 +110,8 @@ object Ico {
         "mblur" to "M14.500 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10zM2 8.500h5M4 12h3M2 15.500h5",
         "search" to "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4",
         "pin" to "M12 15v6M8 3h8l-1 6 3 4v2H6v-2l3-4-1-6z",
+        "skipback" to "M19 6l-9 6 9 6V6zM5 5v14",
+        "skipnext" to "M5 6l9 6-9 6V6zM19 5v14",
         "link" to "M8 12h8M9 7H7a5 5 0 0 0 0 10h2M15 7h2a5 5 0 0 1 0 10h-2",
     )
     private val filled = setOf("play", "diamondfill")

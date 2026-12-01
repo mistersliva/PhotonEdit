@@ -274,7 +274,10 @@ class PreviewEngine(private val ctx: Context, val text: TextRenderer) {
     private inner class VideoSource {
         @Volatile var itemId: String? = null
         var uri: String? = null
-        @Volatile var ready = false
+        /** Декодер сообщил о кадре и кадр действительно попал в текстуру. */
+        val ready get() = rendered && latched
+        @Volatile private var rendered = false
+        @Volatile private var latched = false
         var failed = false
         @Volatile var vw = 0
         @Volatile var vh = 0
@@ -302,7 +305,7 @@ class PreviewEngine(private val ctx: Context, val text: TextRenderer) {
             player.setSeekParameters(SeekParameters.EXACT)
             player.addListener(object : Player.Listener {
                 override fun onRenderedFirstFrame() {
-                    ready = true
+                    rendered = true
                     finishSeek()
                     invalidate()
                 }
@@ -329,8 +332,8 @@ class PreviewEngine(private val ctx: Context, val text: TextRenderer) {
                     surface = sf
                     if (released) sf.release() else {
                         player.setVideoSurface(sf)
-                        // Поверхность появилась позже prepare: на паузе кадр сам не нарисуется.
-                        if (itemId != null) seekNow(maxOf(0, lastSeek))
+                        // Плеер готовим только теперь: иначе первый кадр уходит мимо и экран остаётся чёрным.
+                        uri?.let { prepare(it, maxOf(0, lastSeek)) }
                     }
                 }
             }
@@ -341,13 +344,10 @@ class PreviewEngine(private val ctx: Context, val text: TextRenderer) {
             itemId = id
             failed = false
             if (!same) {
-                ready = false
+                rendered = false; latched = false
                 uri = u
-                player.setMediaItem(MediaItem.fromUri(u), pos)
-                player.prepare()
                 lastSeek = pos
-                seeking = true
-                seekAt = System.currentTimeMillis()
+                if (surface != null) prepare(u, pos)
                 val check = object : Runnable {
                     var tries = 0
                     override fun run() {
@@ -358,6 +358,14 @@ class PreviewEngine(private val ctx: Context, val text: TextRenderer) {
                 }
                 main.postDelayed(check, 500)
             } else seekNow(pos)
+        }
+
+        private fun prepare(u: String, pos: Long) {
+            player.setMediaItem(MediaItem.fromUri(u), pos)
+            player.prepare()
+            lastSeek = pos
+            seeking = true
+            seekAt = System.currentTimeMillis()
         }
 
         fun update(n: Need, seeked: Boolean) {
@@ -391,6 +399,7 @@ class PreviewEngine(private val ctx: Context, val text: TextRenderer) {
         private fun seekNow(pos: Long) {
             queued = -1
             lastSeek = pos
+            if (surface == null) return
             seeking = true
             seekAt = System.currentTimeMillis()
             player.seekTo(pos)
@@ -410,7 +419,7 @@ class PreviewEngine(private val ctx: Context, val text: TextRenderer) {
 
         /** GL-поток. */
         fun latch() {
-            if (pending.getAndSet(false)) st?.let { runCatching { it.updateTexImage(); it.getTransformMatrix(matrix) } }
+            if (pending.getAndSet(false)) st?.let { runCatching { it.updateTexImage(); it.getTransformMatrix(matrix); latched = true }.onFailure { e -> Log.w("Photon", "latch", e) } }
         }
 
         fun tex() = VideoTex(texId, matrix, vw, vh)

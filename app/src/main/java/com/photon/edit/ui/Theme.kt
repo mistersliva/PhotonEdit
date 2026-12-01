@@ -9,14 +9,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.Font
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
-import com.photon.edit.R
 
 /**
  * Идея оформления: белый луч раскладывается в спектр.
@@ -46,12 +41,6 @@ object Ph {
     val spectrum = listOf(coral, amber, lime, teal, blue, violet)
     val spectrumBrush = Brush.horizontalGradient(spectrum)
 }
-
-@OptIn(ExperimentalTextApi::class)
-private fun vf(res: Int, w: Int) = Font(res, FontWeight(w), variationSettings = FontVariation.Settings(FontVariation.weight(w)))
-
-val Onest = FontFamily(vf(R.font.onest, 400), vf(R.font.onest, 500), vf(R.font.onest, 600), vf(R.font.onest, 700))
-val Unbounded = FontFamily(vf(R.font.unbounded, 400), vf(R.font.unbounded, 500), vf(R.font.unbounded, 600))
 
 object Type {
     val display = TextStyle(fontFamily = Unbounded, fontWeight = FontWeight(500), fontSize = 22.sp, lineHeight = 28.sp, letterSpacing = (-.4).sp, color = Ph.text)

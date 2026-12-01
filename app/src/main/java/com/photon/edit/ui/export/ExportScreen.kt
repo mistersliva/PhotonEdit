@@ -186,7 +186,7 @@ private fun Settings(vm: EditorViewModel, s: ExportSettings, set: (ExportSetting
             Txt("Качество", Type.label, color = Ph.text2)
             Spacer(Modifier.height(6.dp))
             Segmented(Quality.entries.map { it to it.label }, s.quality, Modifier.fillMaxWidth()) { set(s.copy(quality = it)) }
-            if (ExportSettings.hevcSupported) Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (com.photon.edit.engine.export.Codecs.hevc) Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Txt("HEVC", Type.label)
                     Txt("Файл меньше, но старые устройства могут не открыть", Type.small)
